@@ -95,11 +95,13 @@ Optional body explaining why, not what. Wrap at 72 characters.
 Tags: `[FIX]` bug fix, `[IMP]` improvement, `[ADD]` new module, `[REF]` refactor, `[REM]` removal,
 `[MIG]` migration to a new Odoo version, `[I18N]` translations, `[REV]` revert. Several modules:
 `[FIX] module_a, module_b: ...`. Never squash someone else's history; one logical change per commit.
-Keep the `(cherry picked from commit <sha>)` trailer that `git cherry-pick -x` adds when porting.
+Ports and migrations bring commits over with `oca-port` only, unchanged (original author, author
+date and message); never reword or squash them, since that is how oca-port recognises them later.
 
 AI attribution: when an AI assistant helped produce a commit, mark it with an `Assisted-by:`
 trailer, never `Co-Authored-By:` (the author of record is the human; the assistant is not a
-co-author). Put it last in the body, after any `(cherry picked from commit ...)` line:
+co-author). Put it last in the body. It goes on commits you write (adaptation, `[MIG]`,
+pre-commit), never on source commits brought over by oca-port:
 
 ```
 [FIX] module_name: short imperative summary
@@ -151,7 +153,8 @@ issue `ocabot merge`.
 - Version branches `12.0` ... `20.0` are protected; work happens on fork branches and PRs.
 - Each OCA repo has a pinned "Migration to version X.0" issue listing modules; claim a module
   there before migrating (full mode may comment; draft mode only notes it in the log).
-- `oca-port` (pip package) is the recommended tool for migrations and for finding commits/PRs
-  not yet ported between branches. `oca-gen-addon-readme` regenerates README.rst.
+- `oca-port` (pip package) is mandatory for migrations, for porting commits/PRs between branches
+  and for finding what is not yet ported; no hand cherry-picks or `format-patch` copies.
+  `oca-gen-addon-readme` regenerates README.rst.
 - Runboat (`https://runboat.odoo-community.org`) builds a preview for every PR; `gh pr checks`
   shows its status with the other CI checks.

@@ -1,6 +1,6 @@
 ---
 name: odoo-module-migration
-description: Migrate an OCA/Odoo module from one Odoo version to the next (for example 18.0 to 19.0, or 19.0 to the next version 20.0) following the OCA migration process (claim on the migration issue, branch from the target version, bring the commit history with oca-port or git format-patch, pre-commit commit, adapt code to the target API, bump version, regenerate README, run tests, open the MIG PR). Use whenever the user asks to migrate, port a module to a new version, 'make module X work on 20.0', or an automation iterates over not-yet-migrated modules. Follows odoo-task-core and ends with odoo-security-review.
+description: Migrate an OCA/Odoo module from one Odoo version to the next (for example 18.0 to 19.0, or 19.0 to the next version 20.0) following the OCA migration process (claim on the migration issue, branch from the target version, bring the commit history with oca-port (mandatory), pre-commit commit, adapt code to the target API, bump version, regenerate README, run tests, open the MIG PR). Use whenever the user asks to migrate, port a module to a new version, 'make module X work on 20.0', or an automation iterates over not-yet-migrated modules. Follows odoo-task-core and ends with odoo-security-review.
 ---
 
 # Odoo module migration
@@ -12,7 +12,8 @@ A migration is mechanical in its skeleton and judgemental in its middle. The ske
 history, pre-commit, version bump, PR) is in `references/migration-process.md`; follow it
 literally, because reviewers in OCA repos expect that exact commit shape and reject PRs that
 squash history. The middle (adapting the code) uses `references/version-changes.md` plus the
-module's own tests and your reading of the target-version core.
+module's own tests and your reading of the target-version core. The history step always uses
+`oca-port`; there is no manual alternative.
 
 ## 1. Preflight (every mode)
 
@@ -43,13 +44,19 @@ clone writes beyond `work/` if a clone is needed to grep; reuse an existing chec
 
 Execute `references/migration-process.md`. Key judgement points:
 
-- **oca-port vs format-patch.** Prefer `oca-port <source> <target> <module> --verbose` when
-  the tool is installed (it also lists PRs merged on the source branch after the fork that
-  should be ported later). Otherwise `git format-patch ... | git am -3 --keep`. Record which.
-- **Pre-commit commit first.** After the history is in, run `pre-commit run -a` (install it per
-  `.pre-commit-config.yaml` of the target branch; if the machine lacks Python, note it as blocked
-  and skip to code changes, leaving the pre-commit commit for a human). Commit the result as
-  `[IMP] <module>: pre-commit auto fixes` with nothing else in it.
+- **oca-port is mandatory.** The history is brought over only with
+  `oca-port UPSTREAM/<source> UPSTREAM/<target> <module> --destination <target>-mig-<module>`
+  (recipe in `references/migration-process.md` section 2). No `git format-patch | git am`, no
+  copying the module folder: oca-port is how OCA tooling later recognises which source PRs the
+  migration already contains, and a hand-made history makes every one of them show up as
+  unported. If oca-port cannot be installed or run, stop with `blocked`
+  (`oca-port unavailable: <error>`). Run its read-only check first and keep the output in the log;
+  it must report the module as migratable (`"process": "migrate"`), otherwise stop with `skipped`
+  (already on the target, or blacklisted with the reason oca-port prints).
+- **Pre-commit commit first.** oca-port runs `pre-commit run -a` right after applying the history
+  and commits the result as `[IMP] <module>: pre-commit auto fixes`. Check that commit contains
+  nothing else. If pre-commit could not run (no Python or hooks failed to install), note it as
+  blocked and skip to code changes, leaving the pre-commit commit for a human.
 - **Code adaptation.** Work version by version if jumping more than one (18 to 20 means
   applying the 19 list, then the 20 list). Grep the module for every removed API in the lists
   and fix each; keep behaviour, do not improve features in a `[MIG]` commit (log improvement

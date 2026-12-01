@@ -22,7 +22,7 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 | Module name in the commit matches the module touched; several modules listed comma-separated | S |
 | Body says why, wrapped at 72 characters; no "fix review", "fixup", "wip", "update", merge commits | S |
 | One logical change per commit; formatting-only changes in their own commit | S |
-| Ports keep the `(cherry picked from commit <sha>)` trailer | S |
+| Ports made with `oca-port`: source commits unchanged (author, date, message), adaptations in separate commits | S |
 | AI-assisted commits carry an `Assisted-by:` trailer, not `Co-Authored-By:` | N |
 | No commits that only revert earlier commits of the same PR (squash them) | N |
 
@@ -81,7 +81,7 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 
 | check | level |
 |---|---|
-| History preserved (commits from the source branch via `oca-port` or `format-patch`), not a squashed copy | B |
+| History preserved (source commits brought over with `oca-port`, unchanged), not a squashed copy | B |
 | Separate `[IMP] module: pre-commit stuff` (or black/isort/prettier) commit before the `[MIG]` commit | S |
 | `[MIG] module: Migration to <version>` is the last commit and contains only the migration | S |
 | Dependencies exist on the target branch (each depend installable there; otherwise the PR body names the blocking PR) | B |

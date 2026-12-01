@@ -38,7 +38,8 @@ review with four precise comments beats one with forty.
    `[MIG]`; `external_dependencies` missing for a new import; CI red because the module's tests
    fail; `[MIG]` manifest version not `X.0.1.0.0` or `installable` false.
 2. **Commits**: `[TAG] module: imperative summary`, tag matches the content, body says why, no
-   `fixup`/`wip`/merge commits, cherry-pick trailers kept on ports, `Assisted-by:` trailer on
+   `fixup`/`wip`/merge commits, ports and migrations carry the source commits unchanged (as
+   oca-port applies them: original author, date and message), `Assisted-by:` trailer on
    AI-assisted commits (never `Co-Authored-By:`). One logical change per commit; for `[MIG]`
    the sequence history -> pre-commit commit -> `[MIG]` commit.
 3. **Manifest and metadata**: `odoo-task-core/references/oca-conventions.md`. A missing version

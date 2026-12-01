@@ -45,7 +45,7 @@ In Claude Code:
 | `odoo-pr-review` | Structural PR review: commit messages and PR title, one change per commit/PR, manifest, CI pipeline, style beyond pre-commit, README fragments. |
 | `odoo-code-review` | Functional PR review: does the change work, ORM/API correctness, access rights, migration scripts, meaningful tests, fit with the OCA ecosystem. |
 | `odoo-module-migration` | Migrates a module to the next Odoo version following the OCA `[MIG]` process. |
-| `odoo-commit-porting` | Forward-/backports commits or merged PRs between version branches (`cherry-pick -x` / `oca-port`); without `commits` it discovers unported work. |
+| `odoo-commit-porting` | Forward-/backports commits or merged PRs between version branches (with `oca-port`, required); without `commits` it discovers unported work. |
 | `odoo-module-improvement` | Fix, feature, tests, docs, performance, CI or hardening change on an existing module, with commit tag and bump-size recommendation. |
 | `odoo-security-review` | Local-only security analysis of a module; runs last in every task. Never posts to GitHub. |
 
