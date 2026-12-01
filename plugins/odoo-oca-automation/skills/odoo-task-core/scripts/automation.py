@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper for the Odoo/OCA automation skills: task logs and security findings.
+"""Helper for the Odoo/OCA automation skills: task logs, security findings, checkout lookup.
 
 Standard library only; no configuration file. Everything comes from the arguments, which the
 calling skill takes from the caller (see odoo-task-core, section 2).
@@ -9,14 +9,20 @@ calling skill takes from the caller (see odoo-task-core, section 2).
   log-move    --version V --repo R --module M --from-pr A --to-pr B
   finding     --version V --repo R --module M --pr P --severity S --title .. (--body .. | --body-file FILE)
               [--location ..] [--cwe ..] [--min-severity medium]
+  find-checkout --github OWNER/REPO [--root DIR] [--path DIR] [--fork-owner LOGIN] [--depth 3]
+              prints JSON: the existing checkouts of OWNER/REPO in the workspace, and the
+              action to take: "use" (a clean checkout), "worktree" (only dirty ones exist)
+              or "clone" (none exists)
 
 Global options (before the command): --log-root (default logs), --security-root (default
 security). Relative roots resolve against the current working directory.
 """
 import argparse
+import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from datetime import datetime
 
@@ -51,7 +57,112 @@ def unique(path):
     return path
 
 
+def git(path, *cmd):
+    try:
+        res = subprocess.run(["git", "-C", path, *cmd], capture_output=True, text=True, encoding="utf-8")
+    except OSError:
+        sys.exit("git not found on PATH")
+    return res.stdout if res.returncode == 0 else None
+
+
+def remote_slug(url):
+    """'https://github.com/OCA/project.git' or 'git@github.com:OCA/project' -> 'oca/project'."""
+    m = re.search(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", url.strip())
+    return f"{m.group(1)}/{m.group(2)}".lower() if m else None
+
+
+SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache"}
+
+
+def git_dirs(root, depth):
+    """Directories under root (root included) that are a git checkout or worktree; does not
+    descend into a checkout once found."""
+    found = []
+    stack = [(os.path.abspath(root), 0)]
+    while stack:
+        path, level = stack.pop()
+        if os.path.exists(os.path.join(path, ".git")):
+            found.append(path)
+            continue
+        if level >= depth:
+            continue
+        try:
+            entries = sorted(os.scandir(path), key=lambda e: e.name, reverse=True)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False) and entry.name not in SKIP_DIRS and not entry.name.startswith("."):
+                stack.append((entry.path, level + 1))
+    return found
+
+
+def describe(path, wanted, fork):
+    remotes = {}
+    for line in (git(path, "remote", "-v") or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            remotes.setdefault(parts[0], parts[1])
+    upstream = [n for n, u in remotes.items() if remote_slug(u) == wanted]
+    if not upstream:
+        return None
+    upstream.sort(key=lambda n: (n != "origin", n != "upstream", n))
+    fork_remote = None
+    if fork:
+        repo_name = wanted.split("/", 1)[1]
+        fork_remote = next((n for n, u in sorted(remotes.items()) if remote_slug(u) == f"{fork.lower()}/{repo_name}"), None)
+    status = git(path, "status", "--porcelain")
+    busy = [op for op in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
+            if os.path.exists(os.path.join(path, (git(path, "rev-parse", "--git-path", op) or "").strip()))]
+    return {
+        "path": os.path.normpath(path),
+        "upstream_remote": upstream[0],
+        "fork_remote": fork_remote,
+        "branch": (git(path, "branch", "--show-current") or "").strip() or None,
+        "dirty": bool(status and status.strip()) or bool(busy),
+        "in_progress": busy,
+    }
+
+
 # ----------------------------------------------------------------- commands
+def cmd_find_checkout(args):
+    wanted = remote_slug(f"github.com/{args.github}")
+    if not wanted:
+        sys.exit(f"--github must be OWNER/REPO, got '{args.github}'")
+    candidates = []
+    if args.path and os.path.isdir(args.path):
+        candidates.append(os.path.abspath(args.path))
+    top = git(args.root, "rev-parse", "--show-toplevel")
+    if top:
+        candidates.append(os.path.abspath(top.strip()))
+    candidates += git_dirs(args.root, args.depth)
+    seen, checkouts = set(), []
+    for path in candidates:
+        info = describe(path, wanted, args.fork_owner)
+        if not info:
+            continue
+        # add every worktree of that repository, wherever it lives
+        paths = [info["path"]] + [line[9:].strip() for line in (git(path, "worktree", "list", "--porcelain") or "").splitlines()
+                                  if line.startswith("worktree ")]
+        for p in paths:
+            key = os.path.normcase(os.path.abspath(p))
+            if key in seen or not os.path.isdir(p):
+                continue
+            seen.add(key)
+            d = info if key == os.path.normcase(os.path.abspath(info["path"])) else describe(p, wanted, args.fork_owner)
+            if d:
+                checkouts.append(d)
+    clean = [c for c in checkouts if not c["dirty"]]
+    if clean:
+        result = {"action": "use", "checkout": clean[0]}
+    elif checkouts:
+        result = {"action": "worktree", "checkout": checkouts[0]}
+    else:
+        result = {"action": "clone", "checkout": None}
+    result["github"] = args.github
+    result["all"] = checkouts
+    print(json.dumps(result, indent=2))
+
+
 def cmd_log_init(args):
     now = datetime.now()
     stamp = now.strftime("%Y-%m-%d_%H%M")
@@ -147,6 +258,10 @@ def main():
     p.add_argument("--body"); p.add_argument("--body-file"); p.add_argument("--location"); p.add_argument("--cwe")
     p.add_argument("--min-severity", default="medium")
     p.set_defaults(func=cmd_finding)
+    p = sub.add_parser("find-checkout"); common(p, "github")
+    p.add_argument("--root", default="."); p.add_argument("--path"); p.add_argument("--fork-owner")
+    p.add_argument("--depth", type=int, default=3)
+    p.set_defaults(func=cmd_find_checkout)
 
     args = parser.parse_args()
     args.func(args)

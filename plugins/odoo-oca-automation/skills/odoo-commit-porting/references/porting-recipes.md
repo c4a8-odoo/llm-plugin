@@ -1,6 +1,7 @@
 # Porting recipes
 
-`SRC`/`TGT` versions, `MOD` module, `OWNER/REPO` upstream, `FORK` fork owner.
+`SRC`/`TGT` versions, `MOD` module, `OWNER/REPO` upstream, `FORK` fork owner, `CHECKOUT` the local
+checkout and `UPSTREAM` its remote for `OWNER/REPO`, both from `find-checkout` (odoo-task-core section 6).
 
 ## Finding unported work
 
@@ -9,10 +10,10 @@
 oca-port SRC TGT MOD --dry-run --verbose
 
 # manual: commits on SRC touching MOD since the branches diverged
-git log --oneline --no-merges origin/TGT..origin/SRC -- MOD
+git log --oneline --no-merges UPSTREAM/TGT..UPSTREAM/SRC -- MOD
 # and for each candidate, check whether TGT already carries it
-git log origin/TGT --grep="cherry picked from commit <sha>" --oneline
-git log origin/TGT --oneline --fixed-strings --grep="<subject without tag>" -- MOD
+git log UPSTREAM/TGT --grep="cherry picked from commit <sha>" --oneline
+git log UPSTREAM/TGT --oneline --fixed-strings --grep="<subject without tag>" -- MOD
 
 # the PR a commit came from
 gh api "repos/OWNER/REPO/commits/<sha>/pulls" --jq '.[].number'
@@ -26,9 +27,13 @@ Ignore: `[UPD]` bot commits, `Translated using Weblate`, `Update translation fil
 ## Cherry-picking
 
 ```bash
-cd work/REPO
-git fetch origin SRC TGT
-git checkout -b TGT-port-MOD-pr<N> origin/TGT
+# CHECKOUT / UPSTREAM from find-checkout (odoo-task-core section 6): reuse the checkout already
+# in the workspace; if it has uncommitted files, branch off in a worktree instead:
+#   git -C CHECKOUT worktree add CHECKOUT/../REPO-TGT-port-MOD-pr<N> -b TGT-port-MOD-pr<N> UPSTREAM/TGT
+# clone into work/REPO only when none exists (UPSTREAM is then origin)
+cd CHECKOUT
+git fetch UPSTREAM SRC TGT
+git checkout -b TGT-port-MOD-pr<N> UPSTREAM/TGT
 git cherry-pick -x <sha1> <sha2>            # original order
 # conflict:
 git status --short                          # UU files

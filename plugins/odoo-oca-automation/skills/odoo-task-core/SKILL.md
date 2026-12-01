@@ -38,7 +38,7 @@ Task inputs:
 | `commits` | comma-separated SHAs or `pr:<n>` for porting | `commits=pr:1180` |
 | `issue` | GitHub issue number driving an improvement | `issue=99` |
 | `task` | free text describing the improvement | `task="add tests for stage default"` |
-| `workdir` | local checkout root; default `work/<repo>` under the current directory | `workdir=D:/src/project` |
+| `workdir` | local checkout to prefer; an existing checkout of `github` in the workspace is reused first (section 6); a new clone goes here, default `work/<repo>` | `workdir=D:/src/project` |
 
 Policy inputs (optional; the default is the safe choice, so the caller only names them to loosen
 or tighten a run):
@@ -129,9 +129,37 @@ unpushed commits).
 
 ## 6. Working with repositories and GitHub
 
-- Local checkouts live under `work/<repo>/` by default (git-ignored). Clone with
-  `gh repo clone <github> work/<repo> -- --branch <version>`; use `git worktree add` for a
-  second version of the same repo.
+- **Reuse an existing checkout before cloning.** Before any clone, look for a checkout of
+  `<github>` already present in the workspace:
+
+  ```bash
+  python .claude/skills/odoo-task-core/scripts/automation.py find-checkout --github <github> [--path <workdir>] [--fork-owner <fork_owner>]
+  ```
+
+  It searches the current directory (and the `workdir` path, if given) for git checkouts and
+  worktrees whose remote points to `<github>`. It prints JSON with the `action` to take, the
+  chosen `checkout` (`path`, `upstream_remote`, `fork_remote`, `branch`, `dirty`) and the list of
+  all matches:
+  - `use`: a clean checkout exists. Work in that folder; do not clone into a new folder.
+    Use its existing remote names (`upstream_remote` is often `upstream` or `oca`, not always
+    `origin`; reuse `fork_remote` when it is set) instead of adding new remotes. Record the
+    branch it was on in the log.
+  - `worktree`: the checkout has uncommitted or untracked files, or a merge, rebase or
+    cherry-pick in progress. Never stash, commit, reset or switch branches in it. Add a worktree
+    from that repo instead. A worktree shares the repo's remotes, so it uses the same
+    `upstream_remote`:
+    `git -C <checkout.path> fetch <upstream_remote> <version>` then
+    `git -C <checkout.path> worktree add <checkout.path>/../<repo>-<branch> -b <branch> <upstream_remote>/<version>`.
+  - `clone`: nothing found. Clone into `workdir` (default `work/<repo>/`, git-ignored) with
+    `gh repo clone <github> work/<repo> -- --branch <version>`. The upstream remote is then `origin`.
+
+  The same applies when a second branch or version of the same repo is needed during a run: add
+  a worktree from the checkout already in use with its upstream remote, never a second clone.
+  In `plan` mode do not switch branches or add worktrees: read the target version with
+  `git show <upstream_remote>/<version>:<path>` or `git grep <pattern> <upstream_remote>/<version>`.
+  Record the checkout path, the action taken and the remote names in the log's **Context**.
+  Later recipes write `UPSTREAM` for the upstream remote, `FORK_REMOTE` for the fork remote
+  and `CHECKOUT` for the folder you work in.
 - Push only to the fork of `fork_owner`. If the caller gave none, use the authenticated
   `gh` user's fork (create it with `gh repo fork --clone=false` if needed). Never push to the
   upstream version branches.

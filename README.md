@@ -59,7 +59,8 @@ is inferred: the caller passes everything explicitly.
 
 - Task inputs: `mode`, `version`, `repo`, `github` (default `OCA/<repo>`), `module`,
   `pr`, `source_version`, `commits` (`sha,sha` or `pr:<n>`), `issue`, `task`,
-  `workdir` (default `work/<repo>`).
+  `workdir` (default `work/<repo>`; an existing checkout of the repo in the
+  workspace is reused first, or a worktree of it when it has uncommitted files).
 - Policy inputs (safe defaults): `fork_owner` (authenticated `gh` user),
   `allow_approve` (`false`), `allow_request_changes` (`false`),
   `block_full_on_severity` (`high`), `security_min_severity` (`medium`),

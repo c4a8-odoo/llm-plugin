@@ -27,7 +27,7 @@ unrecognisable after conflict resolution, and then say so in the commit body.
   natively, grep for `(cherry picked from commit` trailers and subjects otherwise).
 
 Check the target first: is the fix already there under a different shape (fixed differently, or
-the code path gone)? `git log origin/<target> --oneline -- <module>` plus a read of the relevant
+the code path gone)? `git log <upstream_remote>/<target> --oneline -- <module>` plus a read of the relevant
 function. Already present means status `skipped` with the evidence.
 
 ## 2. Plan mode
@@ -40,7 +40,7 @@ command (the bot bumps on merge, the PR does not); PR title and body.
 
 ## 3. Draft and full modes
 
-1. Branch `<target>-port-<module>-pr<n>` (or `-<short sha>`) from `origin/<target>`.
+1. Branch `<target>-port-<module>-pr<n>` (or `-<short sha>`) from `<upstream_remote>/<target>` in the checkout found by `find-checkout` (odoo-task-core section 6).
 2. `git cherry-pick -x <sha>` in original order. On conflict: resolve in favour of the target
    branch's structure while keeping the fix's intent; keep the `(cherry picked from commit ...)`
    trailer; add a line `Conflicts resolved in: <files>` to the message body when resolution was

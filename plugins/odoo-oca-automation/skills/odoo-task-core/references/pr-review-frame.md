@@ -12,7 +12,7 @@ are referenced from the skills as "task-core section 9".
    review only the named modules and list the others under **Context** in the log.
 3. `gh pr diff`, `gh pr checks`, existing inline comments and reviews. If a maintainer already
    asked for changes that are still open, your review adds to it rather than restating it.
-4. Fetch the head into the local clone (`git fetch origin pull/N/head:pr-N`) when you need to
+4. Fetch the head into the local clone (`git fetch <upstream_remote> pull/N/head:pr-N` in the checkout found by `find-checkout`, odoo-task-core section 6) when you need to
    read files beyond the diff, run `pre-commit`, or inspect tests. Reading the whole module is
    the norm for `[MIG]` and `[ADD]` PRs; the diff is enough for small `[FIX]`es.
 5. Classify the PR from its title tag: `[ADD]`, `[MIG]`, `[FIX]`, `[IMP]`, `[REF]`, `[I18N]`,

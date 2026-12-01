@@ -5,17 +5,28 @@ Based on the OCA/maintainer-tools wiki page "Migration to version X.0" (one page
 target version once per run; it carries the version-specific notes that this file summarises.
 
 Placeholders: `SRC` source version (18.0), `TGT` target version (19.0), `MOD` module, `REPO`
-repo name, `OWNER/REPO` upstream slug, `FORK` fork owner.
+repo name, `OWNER/REPO` upstream slug, `FORK` fork owner, `CHECKOUT` the local checkout and
+`UPSTREAM` its remote for `OWNER/REPO` (both from `find-checkout`, odoo-task-core section 6).
 
-## 1. Clone and branch
+## 1. Find or create the checkout, then branch
+
+Run `find-checkout` first (odoo-task-core section 6). Reuse a checkout of `OWNER/REPO` that is
+already in the workspace; add a worktree from it only when needed; clone only when
+none exists. `CHECKOUT`, `UPSTREAM` and `FORK_REMOTE` come from its output.
 
 ```bash
-gh repo clone OWNER/REPO work/REPO -- --branch TGT
-cd work/REPO
-git remote add fork https://github.com/FORK/REPO.git   # once
-git fetch origin SRC TGT
-git checkout -b TGT-mig-MOD origin/TGT
+python .claude/skills/odoo-task-core/scripts/automation.py find-checkout --github OWNER/REPO --fork-owner FORK
+# "use":      cd CHECKOUT
+# "worktree": git -C CHECKOUT fetch UPSTREAM TGT
+#             git -C CHECKOUT worktree add CHECKOUT/../REPO-TGT-mig-MOD -b TGT-mig-MOD UPSTREAM/TGT
+#             cd CHECKOUT/../REPO-TGT-mig-MOD
+# "clone":    gh repo clone OWNER/REPO work/REPO -- --branch TGT && cd work/REPO   # UPSTREAM=origin
+git remote add fork https://github.com/FORK/REPO.git   # only when fork_remote was null
+git fetch UPSTREAM SRC TGT
+git checkout -b TGT-mig-MOD UPSTREAM/TGT               # skip when the worktree already created it
 ```
+
+Use `UPSTREAM/SRC` and `UPSTREAM/TGT` wherever the steps below refer to the upstream branches.
 
 ## 2. Bring the module with its history
 
@@ -31,7 +42,7 @@ oca-port SRC TGT MOD --verbose          # run from the repo root on branch TGT-m
 Option B, plain git:
 
 ```bash
-git format-patch --keep-subject -o /tmp/mig-MOD origin/TGT..origin/SRC -- MOD
+git format-patch --keep-subject -o /tmp/mig-MOD UPSTREAM/TGT..UPSTREAM/SRC -- MOD
 git am -3 --keep /tmp/mig-MOD/*.patch
 # conflicts: resolve, `git am --continue`; skip pure .po/.pot patches with `git am --skip` when they conflict
 ```

@@ -36,7 +36,8 @@ module's own tests and your reading of the target-version core.
 Write `<stamp>_migration-plan.md` in the log folder (`no-pr`): preflight findings, dependency
 status, the list of changes expected per file (from `version-changes.md` greps over the source
 module), estimated risk, test situation, and the exact commands of the skeleton. No branch, no
-clone writes beyond `work/` if a clone is needed to grep.
+clone writes beyond `work/` if a clone is needed to grep; reuse an existing checkout found by
+`find-checkout` and read the branches with `git show`/`git grep` without switching.
 
 ## 3. Draft and full modes
 

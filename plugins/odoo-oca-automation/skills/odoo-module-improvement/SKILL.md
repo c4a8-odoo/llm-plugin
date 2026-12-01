@@ -35,7 +35,7 @@ script need, README fragments to touch, risks, PR title/body draft.
 
 ## 3. Draft and full modes
 
-1. Branch `<version>-<fix|imp|ref>-<module>-<topic>` from `origin/<version>`.
+1. Branch `<version>-<fix|imp|ref>-<module>-<topic>` from `<upstream_remote>/<version>` in the checkout found by `find-checkout` (odoo-task-core section 6).
 2. **Test first for fixes.** Write the test that reproduces the bug; run it if an Odoo is
    available (it should fail); then fix; run again. Without a runnable Odoo, still write the
    test and say in the PR body that it was not executed locally.

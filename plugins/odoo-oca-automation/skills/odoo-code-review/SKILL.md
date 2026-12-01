@@ -42,7 +42,7 @@ at a functional problem, and comment on the cause, not on the red job.
    listed in the module's README or `gh search code`) for `_inherit` of the models, calls of
    the renamed or changed methods, `inherit_id` of the changed views, `ref=` of the changed
    XML ids. A change that is right for this module and breaks three others is not right.
-4. Fetch the head (`git fetch origin pull/N/head:pr-N`) and read the surrounding code, not only
+4. Fetch the head (`git fetch <upstream_remote> pull/N/head:pr-N` in the checkout found by `find-checkout`, odoo-task-core section 6) and read the surrounding code, not only
    the diff; the bug is often in the lines the diff did not touch. Read the whole module for
    `[MIG]` and `[ADD]`.
 

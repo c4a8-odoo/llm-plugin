@@ -20,22 +20,42 @@ gh pr list --repo OWNER/REPO --state all --search "[MIG] MODULE in:title" --json
 gh issue list --repo OWNER/REPO --search "Migration to version 19.0 in:title" --json number,title,url
 gh issue view N --repo OWNER/REPO --json title,body,comments
 
-# fetch a PR head into the local clone without touching upstream
-git -C work/REPO fetch origin pull/N/head:pr-N
+# fetch a PR head into the local checkout without touching upstream
+git -C CHECKOUT fetch UPSTREAM pull/N/head:pr-N
 ```
 
 ## Local checkout and fork (draft and full)
 
+`CHECKOUT`, `UPSTREAM` and `FORK_REMOTE` come from `find-checkout` (odoo-task-core section 6).
+Reuse the checkout already in the workspace and its remote names; clone only when none exists.
+
 ```bash
-gh repo clone OWNER/REPO work/REPO -- --branch 19.0
-gh repo fork OWNER/REPO --clone=false                       # once; no-op if the fork exists
-git -C work/REPO remote add fork https://github.com/FORK_OWNER/REPO.git
+python .claude/skills/odoo-task-core/scripts/automation.py find-checkout --github OWNER/REPO --fork-owner FORK_OWNER
+
+# action "use": existing clean checkout, work in it
+git -C CHECKOUT fetch UPSTREAM 19.0
+git -C CHECKOUT checkout -b 19.0-mig-MODULE UPSTREAM/19.0
+
+# action "worktree": existing checkout has uncommitted files; leave it alone and branch off in a worktree
+git -C CHECKOUT fetch UPSTREAM 19.0
+git -C CHECKOUT worktree add CHECKOUT/../REPO-19.0-mig-MODULE -b 19.0-mig-MODULE UPSTREAM/19.0
+#   from here CHECKOUT means the new worktree folder; it shares the remotes of the original repo
+
+# action "clone": no checkout of OWNER/REPO in the workspace
+gh repo clone OWNER/REPO work/REPO -- --branch 19.0           # CHECKOUT=work/REPO, UPSTREAM=origin
 git -C work/REPO checkout -b 19.0-mig-MODULE origin/19.0
+
+# fork remote: only when fork_remote was null
+gh repo fork OWNER/REPO --clone=false                       # once; no-op if the fork exists
+git -C CHECKOUT remote add fork https://github.com/FORK_OWNER/REPO.git   # FORK_REMOTE=fork
 # ... work, pre-commit, commit ...
-git -C work/REPO push -u fork 19.0-mig-MODULE
+git -C CHECKOUT push -u FORK_REMOTE 19.0-mig-MODULE
 ```
 
-Never `git push origin <version>` and never force-push a branch you did not create in this run.
+Never stash, reset, commit or switch branches in a checkout that has uncommitted files you did
+not create in this run.
+
+Never push to a version branch of `UPSTREAM` and never force-push a branch you did not create in this run.
 
 ## Pull requests
 
