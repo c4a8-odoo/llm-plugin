@@ -95,6 +95,7 @@ Optional body explaining why, not what. Wrap at 72 characters.
 Tags: `[FIX]` bug fix, `[IMP]` improvement, `[ADD]` new module, `[REF]` refactor, `[REM]` removal,
 `[MIG]` migration to a new Odoo version, `[I18N]` translations, `[REV]` revert. Several modules:
 `[FIX] module_a, module_b: ...`. Never squash someone else's history; one logical change per commit.
+Which commits OCA wants squashed, and why the automations only report them: "Squash rules" below.
 Ports and migrations bring commits over with `oca-port` only, unchanged (original author, author
 date and message); never reword or squash them, since that is how oca-port recognises them later.
 
@@ -110,6 +111,48 @@ Body.
 
 Assisted-by: Claude <noreply@anthropic.com>
 ```
+
+## Squash rules (report only)
+
+Source: OCA wiki "Merge commits in pull requests"
+(`https://github.com/OCA/maintainer-tools/wiki/Merge-commits-in-pull-requests`, last edited
+2023-10-21). A PR should carry the minimum number of commits; the back-and-forth of getting
+there does not belong in the history.
+
+**Automations never squash.** No skill runs `git rebase -i`, `--fixup`, `--autosquash`,
+`git reset --soft` or a force-push to apply these rules, on its own branches or anyone
+else's, in any mode. They only **report** squash candidates: in a review (`odoo-pr-review`
+section 2c) and after a migration (`odoo-module-migration` section 3). The author or a
+maintainer decides and squashes.
+
+What to report, and into what:
+
+1. **Own intermediate commits** of the PR author ("Fix bug 1 of feature A", "fix review",
+   "address comments", "wip", "update", "typo", "fix tests", `fixup!`/`squash!`, reverts or
+   partial undos of an earlier commit of the same PR): fixup into the commit they complete, so
+   one commit with one summary message remains per logical change.
+2. **Bot commits** (OCA-git-bot README / `index.html` regeneration, `.pot` updates by the CI
+   bot, oca-transbot): fixup into the "real" commit that generated them, or merge them together.
+3. **Weblate translation commits** ("Translated using Weblate (<language>)", "Added translation
+   using Weblate (<language>)"): merge only commits of the **same language and the same
+   translator**; "Added ..." and "Translated ..." of that pair may be merged. Never merge
+   translations of different translators, nor of different languages by the same translator.
+4. **Reordering caveat**: squashing non-adjacent commits means reordering them; when a commit
+   in between changes the same files, the rebase conflicts and the page says not to squash
+   those. Report such a candidate with "only if it reorders without conflict" (check with
+   `git log --format=%h --name-only <a>..<b> -- <files>`).
+
+Rules of this plugin on top of the page:
+
+5. **Merge commits** (`Merge branch ...`): drop them by rebasing on the target branch.
+6. **`[MIG]` PRs**: extra commits that only finish the migration go into the `[MIG]` commit;
+   the pre-commit commit stays separate. Contributor commits of the source history brought by
+   oca-port are **never** squash candidates; bot and Weblate commits inside that history are
+   (rules 2 and 3), as the migration guide allows cleaning them up.
+
+Report each candidate on one line: short SHA, subject, target (`-> into <sha> "<subject>"`,
+`-> merge with <sha>`, or `-> drop, rebase on <version>`), and the caveat of rule 4 if any.
+Severity in a review: `should` for rules 1, 5 and 6; `nit` for rules 2 and 3.
 
 ## Pull requests
 

@@ -42,7 +42,9 @@ review with four precise comments beats one with forty.
 2. **Commits**: `[TAG] module: imperative summary`, tag matches the content, body says why, no
    `fixup`/`wip`/merge commits, ports and migrations carry the source commits unchanged (as
    oca-port applies them: original author, date and message). One logical change per commit;
-   for `[MIG]` the sequence history -> pre-commit commit -> `[MIG]` commit.
+   for `[MIG]` the sequence history -> pre-commit commit -> `[MIG]` commit. Commits that OCA
+   rules say should be squashed are found with section 2c and listed explicitly in the review
+   summary, one line per commit; the review never squashes them itself.
 3. **AI attribution, on every commit the PR adds**: an AI contributor is credited with
    `Assisted-by:`, never with `Co-Authored-By:`. Scan the full message of every commit written
    for this PR, not only the ones the diff makes interesting (section 2a). Commits copied
@@ -131,6 +133,43 @@ each intermediate version. Note the page's last-edited date in the log's **Conte
 page cannot be fetched, fall back to `odoo-module-migration/references/migration-process.md`
 and `version-changes.md`, and say so in the log. The wiki page wins over this plugin's
 references when they disagree.
+
+### 2c. Commits to squash (report only)
+
+Apply the squash rules of `odoo-task-core/references/oca-conventions.md` ("Squash rules"),
+taken from the OCA wiki page "Merge commits in pull requests", to every commit of the PR, using
+the same `commits.txt` as 2a plus the author of each commit (Weblate commits are only merged
+per translator and language). Source-history contributor commits copied by oca-port (2a) are
+never candidates; bot and Weblate commits are, wherever they sit. Also report several commits
+of one logical change split without reason (same files, same intent, none standing on its
+own). A `[FIX]`/`[IMP]` commit in a `[MIG]` PR that really fixes or improves is not a squash
+candidate but a blocker of its own (item 1: it belongs in a separate PR).
+
+**Never squash, rebase or force-push yourself**, in any mode, and do not offer to: the review
+only reports. List every candidate **explicitly** in the summary, one line each with short SHA,
+subject and target, never as "please squash your fixup commits":
+
+- **review body** (TL;DR part 2, the suggested review response), as its own block after the
+  verdict line; this list is exempt from the six-line limit:
+
+  ```
+  should: please squash these commits:
+  - `a1b2c3d4e5` "fix review" -> into `9f8e7d6c5b` "[MIG] partner_firstname: Migration to 19.0"
+  - `0a1b2c3d4e` "Merge branch '19.0' into 19.0-mig-partner_firstname" -> drop, rebase on 19.0
+  nit: bot and translation commits that can be merged:
+  - `1c2d3e4f5a` "[UPD] README.rst" -> into `7b8c9d0e1f` "[IMP] partner_firstname: order option"
+  - `2d3e4f5a6b` "Translated using Weblate (Italian)" -> merge with `3e4f5a6b7c` (same translator, Italian)
+  ```
+
+- **TL;DR part 1**: one line under "Needs attention", `Commits to squash: <n>` followed by the
+  short SHAs;
+- **task log**: the same list under **Outcome**, with the number of commits read, also when
+  there is nothing to squash ("commits read: 12, to squash: 0").
+
+Severity per the conventions: `should` for own intermediate commits, merge commits and extra
+`[MIG]` commits; `nit` for bot and Weblate commits. A PR with only `nit` candidates is not
+"needs changes" for this reason. In a combined run the list goes into the merged review body
+with the other structural findings.
 
 ## 3. TL;DR specifics
 

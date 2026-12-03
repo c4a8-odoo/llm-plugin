@@ -40,4 +40,7 @@ checked.
 
 - `https://github.com/OCA/maintainer-tools/wiki` (conventions, "Install pre-commit", "Merge
   commits in pull requests")
+- `https://github.com/OCA/maintainer-tools/wiki/Merge-commits-in-pull-requests`: source of the
+  "Squash rules" section (own fix-ups, bot commits, Weblate commits per translator and
+  language, reordering caveat). Checked 2026-12-03, page as edited 2023-10-21.
 - `https://odoo-community.org/page/contributing`

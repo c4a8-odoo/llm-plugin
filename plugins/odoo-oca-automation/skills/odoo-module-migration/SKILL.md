@@ -36,7 +36,9 @@ module's own tests and your reading of the target-version core. The history step
 
 Write `<stamp>_migration-plan.md` in the log folder (`no-pr`): preflight findings, dependency
 status, the list of changes expected per file (from `version-changes.md` greps over the source
-module), estimated risk, test situation, and the exact commands of the skeleton. No branch, no
+module), estimated risk, test situation, the bot and Weblate commits of the source history
+that the squash rules would report (`odoo-task-core/references/oca-conventions.md`; report
+only), and the exact commands of the skeleton. No branch, no
 clone writes beyond `work/` if a clone is needed to grep; reuse an existing checkout found by
 `find-checkout` and read the branches with `git show`/`git grep` without switching.
 
@@ -69,6 +71,15 @@ Execute `references/migration-process.md`. Key judgement points:
 - **README.** Update `readme/` fragments if the behaviour differs; add yourself/the automation
   owner to `CONTRIBUTORS.rst`; regenerate `README.rst` via pre-commit or `oca-gen-addon-readme`.
 - **Commit** `[MIG] <module>: Migration to <target>` with all adaptation changes.
+- **Squash candidates: report, never squash.** Before the PR, check the branch
+  (`git log --format='%h|%an|%s' UPSTREAM/<target>..<branch>`) against the squash rules in
+  `odoo-task-core/references/oca-conventions.md` ("Squash rules", from the OCA wiki "Merge
+  commits in pull requests"): bot commits and Weblate commits (same translator and language)
+  in the brought-over history, and any extra adaptation commit of your own that belongs in the
+  `[MIG]` commit. Do **not** run `git rebase -i`, `--fixup`/`--autosquash` or a force-push to
+  apply them, and do not reword or drop history commits. List each candidate on one line (short
+  SHA, subject, target, reorder caveat) in the log's **Outcome** and in the final message to
+  the user, with "squash candidates: 0" when there are none. The user decides whether to squash.
 - **PR**: draft mode opens a draft PR; full mode opens it ready for review and comments on the
   migration issue ("Working on <module>: #<pr>") if the module was unclaimed. PR body from
   `references/migration-process.md`; a draft PR never contains `@` mentions (odoo-task-core

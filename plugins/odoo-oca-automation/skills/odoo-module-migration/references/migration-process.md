@@ -72,7 +72,9 @@ If `git am` stops on a conflict (rare; usually `.po` files), oca-port exits with
 leaves the `am` session open: resolve and `git am --continue`, or `git am --skip` for a pure
 `.po`/`.pot` patch, until `git status` shows no `am` session. Then make the pre-commit commit of
 step 3 yourself, because oca-port stopped before it. Do not reword, squash or reorder the applied
-commits: oca-port and maintainers match them against SRC by author, date and message.
+commits: oca-port and maintainers match them against SRC by author, date and message. Bot and
+Weblate commits in that history that the OCA squash rules allow merging are only **reported**
+(`odoo-task-core/references/oca-conventions.md`, "Squash rules"); the user decides.
 
 After this step the module exists on the branch with its SRC history, untouched.
 

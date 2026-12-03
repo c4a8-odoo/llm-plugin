@@ -24,7 +24,7 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 | One logical change per commit; formatting-only changes in their own commit | S |
 | Ports made with `oca-port`: source commits unchanged (author, date, message), adaptations in separate commits | S |
 | No commit written for the PR (all except those copied unchanged by oca-port from the source branch) credits an AI assistant with `Co-Authored-By:`; AI help is credited only with `Assisted-by:` (scan: `odoo-pr-review` section 2a). Human co-authors in `Co-Authored-By:` are fine | B |
-| No commits that only revert earlier commits of the same PR (squash them) | N |
+| No commits that the OCA squash rules (`oca-conventions.md`, wiki "Merge commits in pull requests") say to squash: own fix-ups, reverts, merge commits, extra `[MIG]` commits (S); bot and Weblate commits (N). Every one listed explicitly in the review summary with SHA, subject and target (`odoo-pr-review` section 2c); never squashed by the review | S |
 
 ## Manifest and metadata
 
@@ -95,7 +95,7 @@ to do" are checked here; its technical "Tasks to do" are checked by `odoo-code-r
 | Every other rule the target page adds to the process (new sections, new required steps) applied | S |
 | History preserved (source commits brought over with `oca-port`, unchanged), not a squashed copy | B |
 | Separate `[IMP] module: pre-commit auto fixes` commit (older PRs: `pre-commit stuff`, black/isort/prettier) before the `[MIG]` commit | S |
-| Administrative bot commits (translations, README regeneration) may be squashed into the commit before them; neither keeping nor squashing them is a finding | - |
+| Bot commits (README regeneration, `.pot`) and Weblate commits (same translator and language only) reported as squash candidates per the conventions' squash rules; source-history contributor commits never | N |
 | `[MIG] module: Migration to <version>` is the last commit and contains only the migration | S |
 | Dependencies exist on the target branch (each depend installable there; otherwise the PR body names the blocking PR) | B |
 | Migration issue referenced (`Part of #...`) and the module claimed there | N |
