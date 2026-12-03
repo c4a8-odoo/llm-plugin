@@ -27,6 +27,15 @@ those inline comments, anchored to the changed lines; the summary body is the TL
 Findings without a line in the diff (commit messages, a missing CI job, the PR body) go into the
 summary body as one short list. Write for the author, who is usually a volunteer.
 
+**Temporary dependencies on unmerged PRs are not findings.** A PR that needs another PR not yet
+merged pulls it in temporarily, usually as a `test-requirements.txt` line pointing at
+`git+https://github.com/OCA/<repo>@refs/pull/<n>/head#subdirectory=...` (often in its own
+`[DO NOT MERGE]` commit) and a "Depends on" link in the PR body. This is OCA best practice and
+the author removes it before merge. Never mention it: no comment, no line in the summary or
+TL;DR, no squash or blocker for its commit, and no CI or runboat finding caused only by it.
+The dependent PR's own code is out of scope too. If CI fails for another reason, report that
+reason as usual.
+
 In a `[MIG]` PR, sort every finding with 9.7 before writing it: only findings that concern the
 new version become comments; findings that also hold on the source version become tasks.
 
@@ -50,12 +59,24 @@ tracked under tasks/<source_version>/<repo>/<module>/, not part of this review.`
 
 **Part 2: Suggested review response.** The summary text to post as the review body, three to
 six lines, quoted verbatim so it can be copied: verdict, blockers in one line each, bump size
-for the merger, thanks. Everything with a file and line goes into the inline comments, not
+for the merger. Everything with a file and line goes into the inline comments, not
 into this summary.
+
+Every line must carry information the author needs to act on. The body opens with the verdict,
+not with a greeting or thanks ("Thanks for picking up the 20.0 migration", "Nice work"). It
+never lists what is correct ("History, pre-commit commit, manifest and CI look good"): such a
+list is always incomplete and reads as a sign-off on everything not named. Silence on a point
+means no finding.
+
+Never write an OCA bot command with its slash (`/ocabot merge patch`, `/ocabot rebase`,
+`/ocabot migration`) in the review body, an inline comment, the TL;DR or any other text meant
+for GitHub: a line starting with `/ocabot` is executed by the bot, so the review would merge,
+rebase or claim on the maintainer's behalf. Name the bump as `ocabot merge patch` (no slash,
+in backticks) or simply "merge bump: patch".
 
 In a combined run the final message to the user carries one TL;DR: the code review's part 1
 followed by the PR review's part 1 line(s) that still need attention, and one merged part 2
-(status line, functional blockers, structural blockers, bump size, thanks).
+(status line, functional blockers, structural blockers, bump size).
 
 ## 9.4 Deliver per mode
 
@@ -152,6 +173,15 @@ So in a `[MIG]` review every finding is sorted before it is written down.
      that asserts nothing, a license header missing since the module was added.
    - When unsure, treat it as **migration** and keep it in the review; say in the log why.
 
+   **Bug fixes the migrator included.** A `[MIG]` PR sometimes fixes a bug the module has on
+   the source version, in the `[MIG]` commit or in a `[FIX]` commit of its own. Do not ask to
+   remove it, do not call it a blocker, and do not mention it in the review. Treat it as a
+   **source** finding: write a task (step 4) for the bug on the source version, with the fix
+   taken from the PR (commit SHA and diff excerpt under **Suggested fix**), and offer it in the
+   fix-PR question (step 5). Once the fix is merged on the source version, the migrator can
+   port it with oca-port and the duplicate drops out. Only bug fixes get this treatment: a
+   behaviour change or new feature (`[IMP]`) in a `[MIG]` PR stays a review finding.
+
    Findings of the security review keep their own track (`security/`, odoo-task-core section
    7); they are not duplicated as tasks.
 
@@ -173,7 +203,8 @@ So in a `[MIG]` review every finding is sorted before it is written down.
    suggested fix and test, severity (`blocker`/`should`/`nit` as it would have been in the
    review), commit tag and bump size, the migration PR URL, and the ready-made
    `odoo-module-improvement` command. Add one row to `index.md` (create it with the header
-   `| date | task | severity | status | found in | fix PR |` when missing). Before writing,
+   `| date | task | severity | status | found in | fix PR |` when missing). For a bug fix the
+   migrator included, the task says so and points to the PR commit that carries the fix. Before writing,
    read `index.md`: an issue already listed and still `open` gets no duplicate; add the new
    migration PR to its **found in** field instead. In the review's task log, list the task
    files under **Outcome** and the count in the TL;DR (9.3).

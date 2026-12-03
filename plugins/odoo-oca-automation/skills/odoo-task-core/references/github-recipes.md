@@ -82,7 +82,7 @@ Put the review payload in a JSON file:
 ```json
 {
   "commit_id": "<head sha from gh pr view --json commits>",
-  "body": "Summary of the review. Thanks for the PR.",
+  "body": "Needs changes. blocker: ... Suggested merge: `ocabot merge patch`.",
   "comments": [
     {"path": "partner_firstname/models/res_partner.py", "line": 42, "side": "RIGHT",
      "body": "`sudo()` here bypasses record rules; reading `partner_id` with the current user is enough.\n\n```suggestion\n        partner = self.partner_id\n```"}
@@ -136,6 +136,6 @@ gh api --method POST repos/OWNER/REPO/pulls/N/reviews --input merged.json -f eve
 
 The stored file is the bare JSON array of comment objects (`path`, `line`, `side`, `body`),
 nothing else. The body of the merged review is the combined TL;DR part 2: the code review's
-status line, the structural blockers, the bump size, thanks.
+status line, the structural blockers, the bump size.
 - Never include anything from the local security review beyond what is directly visible in the
   diff and safe to state publicly (for example "missing access rule" is fine; an exploit path is not).

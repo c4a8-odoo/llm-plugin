@@ -20,6 +20,7 @@ What is wrong, the consequence for a user, and the Odoo mechanism behind it, in 
 
 - `{{source_version}}`: `<path>:<line>` on `<upstream>/{{source_version}}` (commit `<sha>`)
 - `{{version}}` migration PR: `<path>:<line>` at the PR head, if the code is still there
+- Already fixed in the migration PR: commit `<sha>` (only when the migrator included the fix)
 
 ## Suggested fix
 

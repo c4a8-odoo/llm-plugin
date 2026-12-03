@@ -9,7 +9,7 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 | check | level |
 |---|---|
 | Title `[<version>][TAG] module: summary`; base branch = version | S (B if wrong branch) |
-| One logical change per PR; `[MIG]` PRs contain only the migration (fixes go to the source version first, then get ported) | B |
+| One logical change per PR; `[MIG]` PRs contain no new behaviour; an included bug fix is never commented on but tracked as a source-version task with a fix-PR offer (task-core 9.7) | B |
 | PR body explains the change and how to test; links the issue (`Closes #`, `Related to #`) or the migration issue (`Part of #`); ports say `Forward-port of #` / `Backport of #` | S |
 | Not a duplicate of an open PR for the same module and topic (`gh pr list --search`) | S |
 | Draft status matches the author's intent (a draft asking for review is fine; a ready PR with "WIP" in the title is not) | N |
@@ -48,7 +48,7 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 | Test job green; if red: say which test fails, quote the one-line cause, and whether the PR introduced it (compare with the base branch's latest run) | B if the module's tests fail, S if an unrelated module fails on the branch |
 | Runboat build exists and is green; UI changes get a reminder that a manual check on runboat is needed | S |
 | Codecov: coverage drop only matters when the PR adds untested code | N |
-| CI configuration changes (`.github/`, `.pre-commit-config.yaml`, `oca_dependencies.txt`, `test-requirements.txt`) justified in the PR body and limited to what the PR needs | S |
+| CI configuration changes (`.github/`, `.pre-commit-config.yaml`, `oca_dependencies.txt`, `test-requirements.txt`) justified in the PR body and limited to what the PR needs; a temporary `test-requirements.txt` pin to an unmerged PR is exempt and never mentioned (task-core 9.2) | S |
 | `test-requirements.txt` / `oca_dependencies.txt` updated when a new external or OCA dependency was added | B |
 
 ## Coding style beyond pre-commit
@@ -97,7 +97,7 @@ to do" are checked here; its technical "Tasks to do" are checked by `odoo-code-r
 | Separate `[IMP] module: pre-commit auto fixes` commit (older PRs: `pre-commit stuff`, black/isort/prettier) before the `[MIG]` commit | S |
 | Bot commits (README regeneration, `.pot`) and Weblate commits (same translator and language only) reported as squash candidates per the conventions' squash rules; source-history contributor commits never | N |
 | `[MIG] module: Migration to <version>` is the last commit and contains only the migration | S |
-| Dependencies exist on the target branch (each depend installable there; otherwise the PR body names the blocking PR) | B |
+| Dependencies exist on the target branch (each depend installable there, or pulled in temporarily from an unmerged PR, which is not mentioned) | B |
 | Migration issue referenced (`Part of #...`) and the module claimed there | N |
 
 ## Things not to comment on
@@ -105,4 +105,6 @@ to do" are checked here; its technical "Tasks to do" are checked by `odoo-code-r
 - Formatting that pre-commit will fix or already enforces.
 - Personal style preferences without a convention behind them.
 - Items already raised by another reviewer and still open.
+- A temporary dependency on an unmerged PR (`test-requirements.txt` pin, `[DO NOT MERGE]`
+  commit, "Depends on" link): the author removes it before merge (task-core 9.2).
 - Whether the change works, is complete or is the right approach: that is `odoo-code-review`.

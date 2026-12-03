@@ -35,8 +35,9 @@ saying what to look at.
 Work through `references/pr-checklist.md` and stop collecting when you have what matters; a
 review with four precise comments beats one with forty.
 
-1. **Blockers**: wrong base branch; unrelated changes in one PR; a `[MIG]` PR that also fixes
-   or improves (fixes go to the source version first, then get ported); squashed history in a
+1. **Blockers**: wrong base branch; unrelated changes in one PR; a `[MIG]` PR that also improves
+   (new behaviour goes to a separate PR; a bug fix included in a `[MIG]` PR is not a finding but
+   a source-version task, task-core 9.7 step 2); squashed history in a
    `[MIG]`; `external_dependencies` missing for a new import; CI red because the module's tests
    fail; `[MIG]` manifest version not `X.0.1.0.0` or `installable` false.
 2. **Commits**: `[TAG] module: imperative summary`, tag matches the content, body says why, no
@@ -61,7 +62,9 @@ review with four precise comments beats one with forty.
    one line, and whether the PR caused it (compare with the latest run on the base branch;
    `gh run view <id> --log-failed` for the log). pre-commit red: one comment asking to run
    `pre-commit run -a`, never a list of the individual hook complaints. Runboat missing or
-   failed to build: say so and why (usually a dependency not on the branch). Codecov drop: nit,
+   failed to build: say so and why (usually a dependency not on the branch), unless the only
+   cause is a temporary dependency on an unmerged PR, which is never mentioned
+   (`odoo-task-core/references/pr-review-frame.md` 9.2). Codecov drop: nit,
    and only when the PR adds untested code.
 6. **Coding style beyond pre-commit**: license header, file and XML id naming, one model per
    file, `_()` on user-facing strings, `_logger` not `print`, `tests/` layout and test hygiene
@@ -142,8 +145,9 @@ the same `commits.txt` as 2a plus the author of each commit (Weblate commits are
 per translator and language). Source-history contributor commits copied by oca-port (2a) are
 never candidates; bot and Weblate commits are, wherever they sit. Also report several commits
 of one logical change split without reason (same files, same intent, none standing on its
-own). A `[FIX]`/`[IMP]` commit in a `[MIG]` PR that really fixes or improves is not a squash
-candidate but a blocker of its own (item 1: it belongs in a separate PR).
+own). A `[FIX]` commit in a `[MIG]` PR that really fixes a bug is not a squash candidate and not a
+finding: it becomes a source-version task (task-core 9.7 step 2). An `[IMP]` commit that really
+improves is not a squash candidate but a blocker of its own (item 1: it belongs in a separate PR).
 
 **Never squash, rebase or force-push yourself**, in any mode, and do not offer to: the review
 only reports. List every candidate **explicitly** in the summary, one line each with short SHA,
@@ -177,18 +181,18 @@ Follow the TL;DR format from `odoo-task-core` section 9. Part 1 opens with `**St
 (ready / needs changes / blocked), one sentence on the shape of the PR (class, number of
 commits, what moves), the recommended merge bump, then only what needs attention. Part 2 is the
 review body to post: verdict, blockers in one line each, commit message expectations if any,
-bump size, thanks.
+bump size. No opening thanks and no list of what is fine (task-core 9.3).
 
 ```markdown
 ## TL;DR
 
-**Structure:** needs changes. One `[FIX]` commit on `project_task_default_stage`, base 19.0 ok,
-pre-commit green, test job red. Merge bump: patch.
+**Structure:** needs changes. One `[FIX]` commit on `project_task_default_stage`.
+Merge bump: patch.
 Needs attention: test job fails in `test_project_task_default_stage` (introduced by the PR);
 manifest version bumped by hand; commit title tagged `[IMP]` for a bug fix.
 
 **Suggested review response:**
-> Thanks for the PR. Two things before a functional review:
+> Needs changes before a functional review:
 > blocker: the test job is red (`test_default_stage_on_create`), see the checks tab.
 > should: please revert the manifest version bump, the bot does it at merge; and retag the
 > commit `[FIX] project_task_default_stage: ...` since it fixes #123.

@@ -111,8 +111,10 @@ old form, and read the hits. An item still in its old form is a finding:
 The process items of the page (version, commits, `migrations/` removal, `CREDITS.rst`,
 copyright years, authors) are `odoo-pr-review`'s; do not repeat them. Quote the page's rule in
 the comment and link the page. Also check the opposite direction: a migration commit that
-changes behaviour beyond what the page and the target API require is a `[MIG]` doing a `[FIX]`
-or `[IMP]`, which belongs in a separate PR.
+changes behaviour beyond what the page and the target API require is a `[MIG]` doing an `[IMP]`,
+which belongs in a separate PR. A bug fix in the migration commit is different: do not ask to
+remove it; track it as a source-version task and offer a fix PR on the source version
+(`odoo-task-core/references/pr-review-frame.md` 9.7 step 2).
 
 ### 3b. `[MIG]`: what was already wrong on the source version
 
@@ -140,7 +142,8 @@ Follow the TL;DR format from `odoo-task-core` section 9. Part 1 opens with `**St
 (ready to merge / needs changes / needs discussion / blocked), what the PR tries to improve in
 one sentence, whether that is a good idea for the module and the OCA repo, and the recommended
 merge bump. Then only what needs attention: blockers, open questions, risks, missing tests.
-Do **not** list what passed. Part 2 is the review body to post. For a `[MIG]` PR both parts
+Do **not** list what passed. Part 2 is the review body to post, under the same rules (no
+opening thanks, no list of what is fine; task-core 9.3). For a `[MIG]` PR both parts
 carry migration findings only; the source-version tasks get the single count line of task-core
 9.3 in part 1 and are never in part 2.
 
@@ -154,7 +157,7 @@ Needs attention: no regression test for the reported case; `sudo()` on line 42 i
 `project_task_stage_mgmt` overrides the same default and will now lose.
 
 **Suggested review response:**
-> Thanks for the fix, the compute is the right place for this.
+> Needs changes.
 > blocker: please add a test reproducing #123 before merge.
 > blocker: `sudo()` in `_compute_stage_id` is not needed, see inline comment.
 > should: `project_task_stage_mgmt` sets the same default; see inline comment for a way to let
@@ -167,7 +170,7 @@ Needs attention: no regression test for the reported case; `sudo()` on line 42 i
 Per mode exactly as `odoo-task-core` section 9 describes. In a combined run (after
 `odoo-pr-review` on the same PR) merge the stored `<stamp>_pr-review-comments.json` into your
 review payload and write the combined body: your status line first, then the structural
-blockers from the PR review, then the bump size and thanks. The verdict is "needs changes"
+blockers from the PR review, then the bump size. The verdict is "needs changes"
 when either skill found a blocker.
 
 **Follow-ups** suggests `odoo-module-improvement` or porting tasks when the review found work

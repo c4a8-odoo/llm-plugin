@@ -171,7 +171,9 @@ Body conventions:
 
 Merge policy: two approvals from OCA members (one may be a maintainer), green CI, and a runboat
 check when UI changes are involved. Automations never approve unless configured to, and never
-issue `ocabot merge`.
+issue `ocabot merge`. Never write a bot command with the leading slash (`/ocabot ...`) in any
+text posted to GitHub (review, comment, PR body): the bot executes it. Write `ocabot merge
+patch` without the slash, or "merge bump: patch".
 
 ## Code style
 

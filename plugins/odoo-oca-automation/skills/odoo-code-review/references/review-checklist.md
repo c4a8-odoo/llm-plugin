@@ -86,7 +86,7 @@ belong to `odoo-pr-review/references/pr-checklist.md`.
 |---|---|---|
 | Every code item of the target version's OCA guide (`https://github.com/OCA/maintainer-tools/wiki/Migration-to-version-<version>`, "Tasks to do in the migration"; intermediate versions too when the module skips one) applied: grep the module for each old form (`odoo-code-review` section 3a) | MIG | B if it breaks or silently changes behaviour, S if deprecated, N if optional |
 | Every item of `version-changes.md` for source..target handled: grep the module for the removed APIs, check renamed fields of core models, check changed signatures of overridden methods | MIG | B |
-| The migration commit changes only what the guide and the target API require; behaviour changes go to a separate PR | MIG | S |
+| The migration commit changes only what the guide and the target API require; new behaviour goes to a separate PR; a bug fix is not commented on but tracked as a source-version task (task-core 9.7) | MIG | S |
 | Behaviour preserved after migration: compare with the source branch for every public method and view changed by the migration commit | MIG | B |
 | The fix addresses the cause (where the wrong value is produced), not the symptom (where it is displayed) | FIX | S |
 | Module and model naming consistent with OCA (`<topic>_<feature>`, model names prefixed by the module's domain); data model reviewed for required fields, relations, company scoping and indexes | ADD | S |
