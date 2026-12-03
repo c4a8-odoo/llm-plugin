@@ -11,6 +11,8 @@ security review). This skill adds what a structural OCA review looks at.
 
 Required arguments: `version`, `repo`, `pr`. `module` limits the review to those modules;
 without it, every module the PR touches is reviewed. Task name for the log: `pr-review`.
+For a `[MIG]` PR the source version is read from the PR's commit history
+(`odoo-task-core/references/pr-review-frame.md` 9.7 step 1), not passed as an argument.
 
 ## 1. What this skill judges, and what it leaves alone
 
@@ -74,7 +76,18 @@ review with four precise comments beats one with forty.
    (API replacements) belong to `odoo-code-review`; in a standalone run list any you notice
    under **Follow-ups**.
 
-Each finding becomes one inline comment with a severity prefix (`blocker:`, `should:`, `nit:`),
+9. **`[MIG]`: source-version issues stay out of the review.** Process findings (commits, PR
+   title, manifest, items 1 to 3 and 8) always concern the migration. A style, layout,
+   documentation or test-hygiene finding that the module already has the same way on
+   the source version (from the PR's history, 9.7 step 1; for example a missing license
+   header, a test without tags, an outdated
+   README fragment) is not commented on: sort it with
+   `odoo-task-core/references/pr-review-frame.md` 9.7 and track it as a task under
+   `tasks/<source_version>/<repo>/<module>/`. Standalone, this skill then asks the fix-PR
+   question itself (9.7 step 5); in a combined run the code review asks it once for both.
+
+Each finding that stays in the review becomes one inline comment with a severity prefix
+(`blocker:`, `should:`, `nit:`),
 the consequence, and the fix, as a ```suggestion block when a one-liner does it. Commit message
 findings have no line in the diff: one comment in the review body for all of them, quoting the
 expected message. Write for the author, who is usually a volunteer.
@@ -88,6 +101,7 @@ reviewer's preference.
 Read every commit message in full (`messageHeadline` + `messageBody`) for all commits of the
 PR, then drop the ones oca-port copied from the source branch. A commit is such a copy when a
 commit with the same author, author date and subject exists on `<upstream>/<source branch>`
+(for a `[MIG]` PR the source version read from its history, pr-review-frame 9.7 step 1)
 (`git log <upstream>/<source> --format='%an|%aI|%s' -- <module>`; compare dates as instants,
 since GitHub reports UTC and `%aI` keeps the author's offset); in a `[MIG]` PR that is
 the history before the pre-commit commit, in a port PR the source commits before the

@@ -38,6 +38,8 @@ Task inputs:
 | `commits` | comma-separated SHAs or `pr:<n>` for porting | `commits=pr:1180` |
 | `issue` | GitHub issue number driving an improvement | `issue=99` |
 | `task` | free text describing the improvement | `task="add tests for stage default"` |
+| `task_file` | for an improvement: a tracked task file (section 9, `tasks/`) the change implements | `task_file=tasks/18.0/partner-contact/partner_firstname/2026-12-03_name-order-ignored.md` |
+| `related_pr` | a PR the change was found in; the new PR references it | `related_pr=OCA/partner-contact#1234` |
 | `workdir` | local checkout to prefer; an existing checkout of `github` in the workspace is reused first (section 6); a new clone goes here, default `work/<repo>` | `workdir=D:/src/project` |
 
 Policy inputs (optional; the default is the safe choice, so the caller only names them to loosen
@@ -52,9 +54,13 @@ or tighten a run):
 | `security_min_severity` | lowest severity recorded under `security/` | `medium` |
 | `log_root` | root folder of the task logs | `logs` |
 | `security_root` | root folder of recorded security findings | `security` |
+| `tasks_root` | root folder of tracked tasks: issues a migration review found that also affect the source version | `tasks` |
 
 Nothing is inferred: there is no fallback to environment variables, a config file or a "current"
-Odoo version. `version` and `source_version` are always given by the caller.
+Odoo version. `version` and `source_version` are always given by the caller. One exception:
+a `[MIG]` PR review reads the source version from the PR's own commit history, where oca-port
+recorded it, and assumes one version below the target when the history does not tell
+(`references/pr-review-frame.md` 9.7 step 1).
 
 For `pr`-driven tasks (`pr-review`, `code-review`) `module` may be left out; it is then the set
 of modules the PR touches, all of them reviewed. When `module` is given, only those modules are
@@ -201,6 +207,8 @@ logs name the same report file.
   writing code.
 - `references/github-recipes.md`: gh/API commands per mode.
 - `assets/log-template.md`: the log skeleton the helper fills.
+- `assets/task-template.md`: the skeleton of a tracked task under `tasks/` (section 9.7 of the
+  review frame).
 - `scripts/automation.py`: `log-init`, `log-finish`, `log-move`, `finding`. Needs Python 3
   (standard library only) and reads no configuration; roots and thresholds come from its flags
   (`--log-root`, `--security-root`, `finding --min-severity`). `automation.ps1` is a
@@ -226,5 +234,11 @@ finding noticed during the code review (or the reverse) is not commented on but 
 other skill (**Follow-ups** when standalone, nothing when the other skill runs in the same
 session).
 
+In a `[MIG]` review, only findings that concern the new version go into the review. A finding
+that exists the same way on the source version is not commented on: it is tracked as a task
+under `tasks/` and, after the review, the user is asked whether to open a fix PR on the source
+version for each task, referencing the migration PR (`references/pr-review-frame.md` 9.7).
+
 Full procedure, shared rules for gathering, the TL;DR format every review output starts with,
-delivery per mode, combined runs and the security hand-off: `references/pr-review-frame.md`.
+delivery per mode, combined runs, migration reviews and the security hand-off:
+`references/pr-review-frame.md`.

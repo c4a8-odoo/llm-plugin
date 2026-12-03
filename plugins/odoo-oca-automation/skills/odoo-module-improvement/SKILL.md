@@ -6,7 +6,10 @@ description: Implement a general improvement in an OCA/Odoo module on a given ve
 # Odoo module improvement
 
 Follow `odoo-task-core` first. Required arguments: `version`, `repo`, `module`, and either
-`issue=<n>` or `task="<description>"`. Task name: `module-improvement`.
+`issue=<n>` or `task="<description>"`. Task name: `module-improvement`. Optional:
+`task_file=<path>` (a task tracked by a migration review under `tasks/`; read it first, it is
+the specification: problem, location, suggested fix and test, tag and bump) and
+`related_pr=<owner/repo#n>` (the PR the issue was found in, usually the migration PR).
 
 An improvement PR is judged by OCA reviewers on three things: it does one thing, it proves it
 with a test, and its commit tag and recommended bump size match the change. Keep those three in
@@ -58,6 +61,11 @@ script need, README fragments to touch, risks, PR title/body draft.
    `Closes #<issue>` (no maintainer mentions, odoo-task-core section 6). Draft in draft mode;
    ready in full mode. Full mode may also
    comment on the issue with the PR link, one line.
+   With `related_pr`, the body says where the issue was found, as a full PR URL:
+   `Found while reviewing the migration to <target version> in <https://github.com/owner/repo/pull/n>;
+   once merged, the migration can pick this fix up with oca-port.` Do not comment on the related
+   PR itself. With `task_file`, set the task file's **status** to `pr-opened`, its **fix PR** to
+   the new PR URL, and update the matching row in the folder's `index.md`.
 8. If the fix also applies to other supported versions, say so in **Follow-ups** with ready
    `odoo-commit-porting` arguments; do not port in the same run.
 

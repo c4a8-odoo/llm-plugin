@@ -52,6 +52,12 @@ In Claude Code:
 A plain "review this PR" runs `odoo-pr-review` first, then `odoo-code-review` on
 the same head SHA, with a single security review at the end.
 
+In a `[MIG]` review, only findings that concern the new version go into the
+review. Issues the module already has on the source version are tracked as tasks
+under `tasks/` instead, and after the review you are asked which of them should
+get a fix PR on the source version (opened with `odoo-module-improvement`,
+referencing the migration PR).
+
 ### Arguments
 
 Skills take `key=value` arguments. There is **no configuration file** and nothing
@@ -59,12 +65,13 @@ is inferred: the caller passes everything explicitly.
 
 - Task inputs: `mode`, `version`, `repo`, `github` (default `OCA/<repo>`), `module`,
   `pr`, `source_version`, `commits` (`sha,sha` or `pr:<n>`), `issue`, `task`,
+  `task_file` (a tracked task to implement), `related_pr` (PR to reference),
   `workdir` (default `work/<repo>`; an existing checkout of the repo in the
   workspace is reused first, or a worktree of it when it has uncommitted files).
 - Policy inputs (safe defaults): `fork_owner` (authenticated `gh` user),
   `allow_approve` (`false`), `allow_request_changes` (`false`),
   `block_full_on_severity` (`high`), `security_min_severity` (`medium`),
-  `log_root` (`logs`), `security_root` (`security`).
+  `log_root` (`logs`), `security_root` (`security`), `tasks_root` (`tasks`).
 
 Each skill names its required inputs; a missing one is asked for once
 (interactive) or ends the run as `blocked` (non-interactive).
@@ -89,6 +96,8 @@ Example:
   (`<pr>` is `pr-<n>`, `local-<branch>` or `no-pr`).
 - Security report next to the task log; findings at or above
   `security_min_severity` under `security/<version>/<repo>/<module>/`.
+- Migration reviews: source-version issues as one file each plus an `index.md`
+  under `tasks/<source_version>/<repo>/<module>/`.
 - Helper: `skills/odoo-task-core/scripts/automation.py` (`log-init`,
   `log-finish`, `log-move`, `finding`; Python 3 standard library only) with an
   `automation.ps1` wrapper for PowerShell.

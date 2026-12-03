@@ -11,6 +11,8 @@ security review). This skill adds what a functional OCA review looks at.
 
 Required arguments: `version`, `repo`, `pr`. `module` limits the review to those modules;
 without it, every module the PR touches is reviewed. Task name for the log: `code-review`.
+For a `[MIG]` PR the source version is read from the PR's commit history (section 3b), not
+passed as an argument.
 
 ## 1. What this skill judges, and what it leaves alone
 
@@ -112,7 +114,21 @@ the comment and link the page. Also check the opposite direction: a migration co
 changes behaviour beyond what the page and the target API require is a `[MIG]` doing a `[FIX]`
 or `[IMP]`, which belongs in a separate PR.
 
-Each finding becomes one inline comment with a severity prefix (`blocker:`, `should:`, `nit:`),
+### 3b. `[MIG]`: what was already wrong on the source version
+
+Reading the whole module of a `[MIG]` PR surfaces defects the module already had before the
+migration. Sort every finding with `odoo-task-core/references/pr-review-frame.md` 9.7 before
+writing it. The source version is the version the migration started from, read from the
+manifest of the last oca-port history commit in the PR (9.7 step 1). A finding that exists the
+same way on that version (wrong `@api.depends`,
+missing company filter, missing access rule, a test that asserts nothing) is **not** commented
+on in the migration PR. It is written as a task under `tasks/<source_version>/<repo>/<module>/`
+and, after the review, the user is asked whether to open a fix PR on the source version for it.
+The review keeps only what the migration introduced or what is wrong on the new version alone;
+the items of 3a always belong there.
+
+Each finding that stays in the review becomes one inline comment with a severity prefix
+(`blocker:`, `should:`, `nit:`),
 the consequence ("this recomputes for every line change", "this returns the first company's
 value for a user in company B"), and the fix, as a ```suggestion block when a one-liner does
 it. Write for the author, who is usually a volunteer: explain the Odoo mechanism behind the
@@ -124,7 +140,9 @@ Follow the TL;DR format from `odoo-task-core` section 9. Part 1 opens with `**St
 (ready to merge / needs changes / needs discussion / blocked), what the PR tries to improve in
 one sentence, whether that is a good idea for the module and the OCA repo, and the recommended
 merge bump. Then only what needs attention: blockers, open questions, risks, missing tests.
-Do **not** list what passed. Part 2 is the review body to post.
+Do **not** list what passed. Part 2 is the review body to post. For a `[MIG]` PR both parts
+carry migration findings only; the source-version tasks get the single count line of task-core
+9.3 in part 1 and are never in part 2.
 
 ```markdown
 ## TL;DR
@@ -155,6 +173,10 @@ when either skill found a blocker.
 **Follow-ups** suggests `odoo-module-improvement` or porting tasks when the review found work
 the automation could do (for example "tests missing": offer `task="add tests for ..."`), and
 `odoo-pr-review` when it did not run in the same session.
+
+For a `[MIG]` PR with tracked source-version tasks, finish with the fix-PR question and open
+the chosen PRs as described in `odoo-task-core/references/pr-review-frame.md` 9.7 steps 5 and
+6 (in a combined run this happens once, here, for the tasks of both skills).
 
 ## 6. Hand-off to the security review
 
