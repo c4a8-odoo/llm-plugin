@@ -98,7 +98,7 @@ Grep: `t-raw`, `t-out`, `t-esc`, `Markup\(`, `markupsafe`, `fields\.Html`, `sani
 `t-att-href`, `javascript:`, `dangerouslySetInnerHTML`.
 
 Finding when:
-- `t-raw` (pre-16) or `t-out` with a `Markup()` wrapper around a value a user can influence
+- `t-raw` (up to 14, deprecated from 15) or `t-out` with a `Markup()` wrapper around a value a user can influence
   (names, descriptions, imported text). High.
 - `fields.Html(sanitize=False)` writable by non-admin users and rendered to other users (reports,
   portal, mail). High. `sanitize_attributes=False`/`sanitize_tags=False` same reasoning, medium.

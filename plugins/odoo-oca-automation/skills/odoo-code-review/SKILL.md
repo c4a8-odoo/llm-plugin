@@ -71,8 +71,9 @@ review with four precise comments beats one with forty.
    default); does it pull in Enterprise or a dependency the repo does not accept; if it works
    around a core bug, say that the fix belongs in `odoo/odoo` and the workaround should be
    marked as such.
-4. **Class-specific**: for `[MIG]` apply `odoo-module-migration/references/version-changes.md`
-   for source..target and check that behaviour is preserved, not just that it installs. For
+4. **Class-specific**: for `[MIG]` apply the OCA migration guide of the target version
+   (section 3a) and `odoo-module-migration/references/version-changes.md` for source..target,
+   and check that behaviour is preserved, not just that it installs. For
    `[FIX]` check that the test fails without the fix and that the fix addresses the cause, not
    the symptom. For `[ADD]` check the data model (names, relations, required fields, company
    scoping) because it is hard to change after release. For `[IMP]` check backwards
@@ -83,6 +84,33 @@ review with four precise comments beats one with forty.
    calls the method is not a test of the behaviour. Test style and tags are `odoo-pr-review`'s.
 6. **Functional sanity**: for UI changes, say that a manual check on runboat is still needed
    and what to click; for reports and wizards, check the demo data makes the path reachable.
+
+### 3a. `[MIG]`: the OCA migration guide of the target version
+
+Read `https://github.com/OCA/maintainer-tools/wiki/Migration-to-version-<version>`, where
+`<version>` is the PR's base branch (for 19.0: `.../Migration-to-version-19.0`), once per
+run. When the module skips versions, read the page of every intermediate version too; the page
+itself asks for that. Note the page's last-edited date in the log's **Context**. If it cannot
+be fetched, use `version-changes.md` alone and say so in the log. The wiki page wins over
+`version-changes.md` when they disagree.
+
+Go through every item of the page's **"Tasks to do in the migration"** list that concerns
+code (API replacements, renamed fields and parameters, removed decorators, controller route
+types, domain and `read_group` APIs, test setup changes such as demo data and
+`FakeModelLoader`, view attributes). For each: grep the migrated module at the PR head for the
+old form, and read the hits. An item still in its old form is a finding:
+
+- **blocker** when the old form fails on the target (install error, removed import, removed
+  field or parameter, test setup that no longer works) or silently changes behaviour (for
+  example a precision name that no longer exists and falls back to a default);
+- **should** when the old form still works but the page says to replace it;
+- **nit** for the page's optional items ("consider ...", "optional").
+
+The process items of the page (version, commits, `migrations/` removal, `CREDITS.rst`,
+copyright years, authors) are `odoo-pr-review`'s; do not repeat them. Quote the page's rule in
+the comment and link the page. Also check the opposite direction: a migration commit that
+changes behaviour beyond what the page and the target API require is a `[MIG]` doing a `[FIX]`
+or `[IMP]`, which belongs in a separate PR.
 
 Each finding becomes one inline comment with a severity prefix (`blocker:`, `should:`, `nit:`),
 the consequence ("this recomputes for every line change", "this returns the first company's

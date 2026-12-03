@@ -23,7 +23,7 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 | Body says why, wrapped at 72 characters; no "fix review", "fixup", "wip", "update", merge commits | S |
 | One logical change per commit; formatting-only changes in their own commit | S |
 | Ports made with `oca-port`: source commits unchanged (author, date, message), adaptations in separate commits | S |
-| AI-assisted commits carry an `Assisted-by:` trailer, not `Co-Authored-By:` | N |
+| No commit written for the PR (all except those copied unchanged by oca-port from the source branch) credits an AI assistant with `Co-Authored-By:`; AI help is credited only with `Assisted-by:` (scan: `odoo-pr-review` section 2a). Human co-authors in `Co-Authored-By:` are fine | B |
 | No commits that only revert earlier commits of the same PR (squash them) | N |
 
 ## Manifest and metadata
@@ -59,8 +59,8 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 | Model files named after the model, one model per file; `_inherit` without `_name` unless a new model | S |
 | XML ids follow the conventions (`view_<model>_<type>`, `action_<name>`, `menu_<name>`, `rule_<model>_<scope>`, `group_<name>`); one XML file per model or purpose under `views/`, `security/`, `data/` | S |
 | User-facing strings wrapped in `_()`, lazy formatting (`_("x %s", y)`); `_logger`, never `print` | S |
-| View syntax of the target version (no `attrs`/`states` in 17+, `<list>` not `<tree>` in 18+, `t-out` not `t-esc`/`t-raw` in 16+) | B (install breaks) |
-| JS files as ES modules (`/** @odoo-module **/`), no legacy `odoo.define` in 17+; assets globbed per module path, no third-party CDN URLs | S (B in 17+ for legacy define) |
+| View syntax of the target version (no `attrs`/`states` in 17+, `<list>` not `<tree>` in 18+, `t-out` not `t-raw` in 15+, `t-esc` deprecated from 15) | B (install breaks) |
+| JS files as ES modules (`/** @odoo-module **/` header and `*.esm.js` name in 15-17; header removed in 18+), no legacy `odoo.define` in 17+; assets globbed per module path, no third-party CDN URLs | S (B in 17+ for legacy define) |
 | Tests under `tests/` with `__init__.py` imports; `TransactionCase`/`HttpCase` with `setUpClass`, `tracking_disable`, no `cr.commit`, no sleep; tours and `HttpCase` tagged `post_install -at_install` | S |
 | Tests do not depend on demo data of undeclared modules | S |
 | No commented-out code, debugging leftovers (`pdb`, `print`, `console.log`), or unrelated whitespace churn | N |
@@ -79,10 +79,23 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 
 ## Migration-specific (`[MIG]`)
 
+Read the target version's guide first:
+`https://github.com/OCA/maintainer-tools/wiki/Migration-to-version-<version>` (the base
+branch, plus intermediate versions when the module skips one). Its process rules and "Tasks NOT
+to do" are checked here; its technical "Tasks to do" are checked by `odoo-code-review`.
+
 | check | level |
 |---|---|
+| PR title `[<version>][MIG] <module>: Migration to <version>`; head branch `<version>-mig-<module>` | S |
+| Manifest `version` is `<version>.1.0.0` | B |
+| Migration scripts of earlier versions removed (the module's `migrations/` folder) | B |
+| `readme/CREDITS.rst` no longer credits past migrations financed by other companies | S |
+| Copyright years in file headers **not** changed ("Copyright 2024" means "from 2024") | S |
+| Original authors **not** changed or removed (manifest `author`, file headers, `CONTRIBUTORS.rst`; adding the migrator is fine) | B |
+| Every other rule the target page adds to the process (new sections, new required steps) applied | S |
 | History preserved (source commits brought over with `oca-port`, unchanged), not a squashed copy | B |
-| Separate `[IMP] module: pre-commit stuff` (or black/isort/prettier) commit before the `[MIG]` commit | S |
+| Separate `[IMP] module: pre-commit auto fixes` commit (older PRs: `pre-commit stuff`, black/isort/prettier) before the `[MIG]` commit | S |
+| Administrative bot commits (translations, README regeneration) may be squashed into the commit before them; neither keeping nor squashing them is a finding | - |
 | `[MIG] module: Migration to <version>` is the last commit and contains only the migration | S |
 | Dependencies exist on the target branch (each depend installable there; otherwise the PR body names the blocking PR) | B |
 | Migration issue referenced (`Part of #...`) and the module claimed there | N |

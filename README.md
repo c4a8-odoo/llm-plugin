@@ -111,3 +111,7 @@ on merge (`ocabot merge patch|minor|major|nobump`).
 `docs/legacy-odoo-development-skill.md` preserves the removed `odoo-development`
 skill for reference — it documents the workspace conventions (module repo
 layout, version policy, author string).
+
+`docs/odoo-oca-automation-sources.md` lists the sources (OCA migration wiki pages,
+OpenUpgrade, `odoo/odoo`) behind the `odoo-oca-automation` reference files and which
+revision each was last checked against; use it when updating the skills.

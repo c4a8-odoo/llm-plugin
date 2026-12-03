@@ -39,33 +39,84 @@ review with four precise comments beats one with forty.
    fail; `[MIG]` manifest version not `X.0.1.0.0` or `installable` false.
 2. **Commits**: `[TAG] module: imperative summary`, tag matches the content, body says why, no
    `fixup`/`wip`/merge commits, ports and migrations carry the source commits unchanged (as
-   oca-port applies them: original author, date and message), `Assisted-by:` trailer on
-   AI-assisted commits (never `Co-Authored-By:`). One logical change per commit; for `[MIG]`
-   the sequence history -> pre-commit commit -> `[MIG]` commit.
-3. **Manifest and metadata**: `odoo-task-core/references/oca-conventions.md`. A missing version
+   oca-port applies them: original author, date and message). One logical change per commit;
+   for `[MIG]` the sequence history -> pre-commit commit -> `[MIG]` commit.
+3. **AI attribution, on every commit the PR adds**: an AI contributor is credited with
+   `Assisted-by:`, never with `Co-Authored-By:`. Scan the full message of every commit written
+   for this PR, not only the ones the diff makes interesting (section 2a). Commits copied
+   unchanged by oca-port from the source branch are skipped: they are already merged
+   upstream and must stay as they are. Each `Co-Authored-By:` line naming
+   an AI assistant is a **blocker**; the fix is to amend the commit and replace the line with
+   `Assisted-by: <assistant>`. A `Co-Authored-By:` line for a human co-author is fine.
+4. **Manifest and metadata**: `odoo-task-core/references/oca-conventions.md`. A missing version
    bump is **not** a finding: the OCA bot bumps at merge time (`ocabot merge patch|minor|major|nobump`).
    State the bump size you recommend in the review summary; ask for a manual bump to be dropped
    unless migration scripts need the new folder name. Check `depends`, `external_dependencies`,
    `installable`, `development_status`, `maintainers`, `assets`.
-4. **Build pipeline**: `gh pr checks`. For every red or missing job say which job, the cause in
+5. **Build pipeline**: `gh pr checks`. For every red or missing job say which job, the cause in
    one line, and whether the PR caused it (compare with the latest run on the base branch;
    `gh run view <id> --log-failed` for the log). pre-commit red: one comment asking to run
    `pre-commit run -a`, never a list of the individual hook complaints. Runboat missing or
    failed to build: say so and why (usually a dependency not on the branch). Codecov drop: nit,
    and only when the PR adds untested code.
-5. **Coding style beyond pre-commit**: license header, file and XML id naming, one model per
+6. **Coding style beyond pre-commit**: license header, file and XML id naming, one model per
    file, `_()` on user-facing strings, `_logger` not `print`, `tests/` layout and test hygiene
    (`TransactionCase`, `setUpClass`, `tracking_disable`, tags, no `cr.commit`, no sleep), views
    using the syntax of the target version, assets declared in the manifest. Never comment on
    what pre-commit will fix or already enforces; check that CI is green instead.
-6. **Documentation and generated files**: `readme/` fragments updated when behaviour or setup
+7. **Documentation and generated files**: `readme/` fragments updated when behaviour or setup
    changes, `CONTRIBUTORS.rst` for non-trivial changes, generated `README.rst` /
    `index.html` consistent with the fragments, `i18n/` untouched (the bot regenerates).
+8. **`[MIG]` against the OCA migration guide**: apply the process rules of the target
+   version's wiki page (section 2b): PR title, commit sequence, manifest version, removed
+   `migrations/` scripts and `CREDITS.rst` lines of past migrations, and the "Tasks NOT to do"
+   (copyright years and original authors left unchanged). The page's technical "Tasks to do"
+   (API replacements) belong to `odoo-code-review`; in a standalone run list any you notice
+   under **Follow-ups**.
 
 Each finding becomes one inline comment with a severity prefix (`blocker:`, `should:`, `nit:`),
 the consequence, and the fix, as a ```suggestion block when a one-liner does it. Commit message
 findings have no line in the diff: one comment in the review body for all of them, quoting the
 expected message. Write for the author, who is usually a volunteer.
+
+For `[MIG]`, a rule from the wiki page is quoted by its wording on the page and linked to it
+(`.../Migration-to-version-<version>`), so the author can see it is the OCA rule and not the
+reviewer's preference.
+
+### 2a. Commit trailer scan
+
+Read every commit message in full (`messageHeadline` + `messageBody`) for all commits of the
+PR, then drop the ones oca-port copied from the source branch. A commit is such a copy when a
+commit with the same author, author date and subject exists on `<upstream>/<source branch>`
+(`git log <upstream>/<source> --format='%an|%aI|%s' -- <module>`; compare dates as instants,
+since GitHub reports UTC and `%aI` keeps the author's offset); in a `[MIG]` PR that is
+the history before the pre-commit commit, in a port PR the source commits before the
+adaptation commits. Everything else (pre-commit, `[MIG]`, adaptation, fix-up and any
+non-port commit) is scanned:
+
+```bash
+gh pr view <pr> --repo <owner>/<repo> --json commits \
+  --jq '.commits[] | "=== \(.oid[0:10]) | \(.authors[0].name) | \(.authoredDate) | \(.messageHeadline)\n\(.messageBody)"' > commits.txt
+grep -inE '^co-authored-by:.*(claude|anthropic|copilot|chatgpt|openai|gpt|codex|gemini|bard|jules|cursor|devin|aider|codeium|windsurf|amazon q|codewhisperer|tabnine|sourcegraph|cody|mistral|llama|\[bot\]|\bai\b|assistant|llm)' commits.txt
+```
+
+The pattern is a net, not a judge: read each `Co-Authored-By:` line the PR contains and decide
+whether it names a person or an AI tool (an unknown name with a `noreply` address of a tool
+vendor, a `[bot]` account, or a model name is an AI). For every hit write one entry in the
+review body (commits have no diff line): the short SHA, the offending line, and the expected
+`Assisted-by: <same name and address>`. Record the scan result (number of commits read, hits)
+in the log even when it is clean.
+
+### 2b. OCA migration guide for the target version
+
+For a `[MIG]` PR, read the OCA wiki page of the target branch once per run:
+`https://github.com/OCA/maintainer-tools/wiki/Migration-to-version-<version>`, where
+`<version>` is the PR's base branch (`19.0` -> `.../Migration-to-version-19.0`). When the
+module skips versions (source branch older than `<version>` minus one), also read the page of
+each intermediate version. Note the page's last-edited date in the log's **Context**. If the
+page cannot be fetched, fall back to `odoo-module-migration/references/migration-process.md`
+and `version-changes.md`, and say so in the log. The wiki page wins over this plugin's
+references when they disagree.
 
 ## 3. TL;DR specifics
 

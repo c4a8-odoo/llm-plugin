@@ -144,7 +144,7 @@ issue `ocabot merge`.
   with `cls.env = cls.env(context=dict(cls.env.context, tracking_disable=True))`, tagged
   `@tagged("post_install", "-at_install")` when they rely on other modules being installed.
 - Views: no `attrs`/`states` from 17.0, `<list>` instead of `<tree>` from 18.0, `t-out` instead of
-  `t-esc`/`t-raw` from 16.0.
+  `t-esc`/`t-raw` from 15.0.
 - Access: every new model has lines in `security/ir.model.access.csv`; record rules in
   `security/<model>_security.xml`; `sudo()` only with a comment stating why it is safe.
 

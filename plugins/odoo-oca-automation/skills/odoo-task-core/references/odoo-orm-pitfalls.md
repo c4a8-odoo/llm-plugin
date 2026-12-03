@@ -60,16 +60,17 @@ what to do instead.
 - `sudo()` without a comment explaining why. `with_user(SUPERUSER_ID)` same.
 - Public controllers (`auth="public"`/`"none"`) returning records without a `_check_access` or
   access token check.
-- `fields.Html(sanitize=False)`, `t-raw` (removed in 16), `Markup()` on user input.
+- `fields.Html(sanitize=False)`, `t-raw` (replaced by `t-out` in 15), `Markup()` on user input.
 - Missing `ir.model.access.csv` lines for new models (installing with no ACL is silently
   "no access"; then someone adds `sudo()`).
 
 ## Views and client side
 
 - `attrs`/`states` in 17+ views fail at load; `<tree>` in 18+ emits a deprecation and breaks in 19.
-- `t-esc` is deprecated since 16, `t-raw` removed; use `t-out` and `Markup` for trusted HTML.
+- `t-raw` is replaced by `t-out` and `t-esc` deprecated since 15; use `t-out` and `Markup` for
+  trusted HTML.
 - JS: legacy `odoo.define` modules are gone in 17 for most of the web client; use ES modules with
-  `/** @odoo-module **/` and `@web` imports; OWL 2 lifecycle (`setup()` instead of constructor).
+  `@web` imports (`/** @odoo-module **/` header up to 17, dropped in 18); OWL 2 lifecycle (`setup()` instead of constructor).
 - Asset bundles belong in the manifest `assets` key, not in XML `<template inherit_id="web.assets_backend">`
   (removed in 15+).
 
