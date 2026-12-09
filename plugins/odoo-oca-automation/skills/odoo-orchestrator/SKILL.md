@@ -110,17 +110,21 @@ From `tracker-issue`: `task` (the block), `feedback` (comments since the last ru
 oldest first), `runs` (earlier runs) and `last_run`.
 
 - **No task block** (an issue a person wrote as free text): run a **triage** instead of a task.
-  Work out which skill and arguments fit (check the scope with `config-show`), write them into
+  Work out which skill and arguments fit, write them into
   the block with `tracker-set-task --set skill=... --set "args=..." --set status=proposed`, ask
   in the report what the issue leaves open, and go to step 5. Triage changes nothing outside the
-  tracker.
+  tracker. A module the issue names is explicit and needs no scope check; modules you infer
+  yourself (the issue names only a repository or a topic) are candidates: check them with
+  `config-show --candidates ...` and propose only those in scope, listing the others in the
+  report.
 - **Task block**: check it before running.
   - `skill` must be one of `odoo-pr-review`, `odoo-code-review`, `odoo-module-migration`,
     `odoo-commit-porting`, `odoo-module-improvement` (both review skills together for "review
     this PR"); anything else goes back to Human Review with a question.
-  - `config-show --repo ... --module ... --task ... --version ...` must say `in_scope: true`; an
-    issue in the queue counts as the human's request, so out-of-scope items are not skipped
-    silently: report the reason and ask whether to extend the scope (`odoo-config`).
+  - Scope: a `module` in the block is explicit (a human approved the block), so the scope is
+    not applied: `config-show --module ...` only supplies the settings. A block without
+    `module` (for example a PR review over the modules the PR touches) is a general task: the
+    task skill checks those modules as `--candidates` and works only on the ones in scope.
   - Required inputs missing (odoo-task-core section 4): report them as questions.
 - Run the skill with the block's `args` plus `tracker_issue=<owner/repo#n>`, and give it the
   `feedback` comments as the human's instructions for this run (answers to earlier questions,

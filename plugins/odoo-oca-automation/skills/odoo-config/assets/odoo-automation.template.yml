@@ -64,8 +64,10 @@ workspace:
   pr_template: ""                 # PR body template the skills fill in
   notes: ""                       # free text the skills read before running
 
-# Automations only touch what is listed here; anything else is skipped (non-interactive) or
-# needs a one-off confirmation (interactive). Remove the key `scope` entirely to allow everything;
+# General automations (reviews without a module, discovery and batch runs) only touch what is
+# listed here; anything else is skipped (non-interactive) or needs a one-off confirmation
+# (interactive). A module named explicitly in a task or tracker issue is never limited by the scope;
+# the settings of its entry (github, fork, ...) still apply. Remove the key `scope` entirely to allow everything;
 # `scope: []` allows nothing.
 # Entry keys: repo (name used in log paths, required), github (defaults to <github_org>/<repo>),
 # source_github, fork, path (local checkout, relative to this file), migration_issue,

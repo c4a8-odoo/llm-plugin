@@ -9,7 +9,8 @@ This skill writes one file, `.odoo-automation.yml`, at the root of the working r
 task skills (`odoo-pr-review`, `odoo-code-review`, `odoo-module-migration`,
 `odoo-commit-porting`, `odoo-module-improvement`, `odoo-security-review`) read it through
 `odoo-task-core` section 2a: it fills in every input the caller leaves out and limits
-automations to the repositories and modules listed under `scope`. Explicit task arguments always
+general automations (reviews without a module, discovery and batch runs) to the repositories and
+modules listed under `scope`; a module named explicitly is never limited by it. Explicit task arguments always
 win over it.
 
 It is not a task skill: no run mode, no task log, no security review. It changes the configuration file and, only after the user agreed, the tracker
@@ -107,8 +108,17 @@ The tracker (odoo-task-core section 2b) holds the work items as GitHub issues an
 on a GitHub project: **New**, **AI Queue**, **AI Working**, **Human Review**, **Done**. The
 `odoo-orchestrator` skill works the AI Queue from it, one issue at a time.
 
-1. **Repository.** Ask for the `owner/repo` that stores the issues (offer `<github_org of the
-   team>/odoo-automation` as an option, and "no tracker"), unless `tracker=` was given. Then:
+1. **Repository.** Unless `tracker=` was given, ask one question for the `owner/repo` that
+   stores the issues. Build the options from the scan, in this order:
+   - **this repository**: each GitHub remote of the working repository (`working_repo` in the
+     `scan-workspace` output, `origin` first), labelled with its slug and visibility, e.g.
+     "This repository: acme/dev-volume (internal)"; mark it recommended when it is private or
+     internal. Using the working repository needs nothing new on GitHub except, possibly, a
+     project;
+   - **a new repository** `<owner of the working repository or github_org>/odoo-automation`;
+   - **no tracker** (issues are not used; follow-ups stay in the task logs).
+   Another existing repository is typed in through the question's free-text answer.
+   Then check the chosen one:
 
    ```bash
    AUTOMATION tracker-check --tracker <owner/repo>
@@ -116,27 +126,41 @@ on a GitHub project: **New**, **AI Queue**, **AI Working**, **Human Review**, **
 
    - `repo` null: it does not exist (or is not visible). Ask whether to create it as a private
      repository; only on yes: `gh repo create <owner/repo> --private --description "Odoo automation tracker"`.
+     An existing repository is never created or recreated.
    - `repo.visibility` public: warn that every issue, task argument and AI report becomes
-     public, and recommend a private or internal repository; continue only if the user insists.
+     public and that security findings will not be filed there, and recommend a private or
+     internal repository; continue only if the user insists.
    - `repo.has_issues` false: ask to enable issues (`gh repo edit <owner/repo> --enable-issues`).
-2. **Project.** Projects need the `project` token scope. When `token_has_project_scope` is
-   false, ask the user to run `gh auth refresh -s project` (an interactive login only they can
-   do) and run `tracker-check` again afterwards; without it, write the tracker with
-   `project: 0` and say that issues will be created but not staged.
-   - `linked_projects` not empty and no `project=` given: ask which one to use, or whether to
-     create a new one.
-   - none linked: ask whether a project should be created (default title "Odoo automation").
-     Only on yes:
+2. **Project.** A separate question, asked whatever the answer to step 1 was (an existing
+   repository usually only needs a project). Projects need the `project` token scope: when
+   `token_has_project_scope` is false, ask the user to run `gh auth refresh -s project` (an
+   interactive login only they can do) and run `tracker-check` again; if they decline, write
+   the tracker with `project: 0` and say that issues will be created but not staged.
+   Unless `project=` or `create_project=` was given, offer:
+   - **create a new project** "Odoo automation" (title editable through the free-text answer),
+     owned by the repository owner and linked to the repository; recommended when no project is
+     linked yet;
+   - **use an existing project**: one option per entry of `linked_projects` first, then of
+     `owner_projects` (open projects of the same owner, not yet linked), with number and title;
+     when there are more than the question allows, offer the linked ones and let the number be
+     typed in;
+   - **no project for now**.
 
-     ```bash
-     AUTOMATION tracker-setup --tracker <owner/repo> --create-title "<title>" --stages --view Pipeline
-     ```
+   Then:
 
-     It creates the project under the repository owner (or `--owner`), links it to the
-     repository, sets the Status options to the five stages and adds a board view.
-   - an existing project: `tracker-check --project <n>` shows `missing_stages` and `linked`.
-     Ask before changing it, then `tracker-setup --project <n> [--link] --stages [--view Pipeline]`;
-     options already used by items are kept, the stages are added.
+   ```bash
+   # new project
+   AUTOMATION tracker-setup --tracker <owner/repo> --create-title "<title>" --stages --view Pipeline
+   # existing project: show what it lacks, ask before changing it, then fix it
+   AUTOMATION tracker-check --tracker <owner/repo> --project <n>
+   AUTOMATION tracker-setup --tracker <owner/repo> --project <n> [--link] --stages [--view Pipeline]
+   ```
+
+   `--create-title` creates the project under the repository owner (or `--owner`), links it to
+   the repository, sets the Status options to the five stages and adds a board view. For an
+   existing project, `--link` only when `project_info.linked` is false, `--stages` only when
+   `missing_stages` is not empty; options already used by items are kept and the stages are
+   added. Write the project number into the configuration.
 3. Write the `tracker` section (template) with `github`, `project_owner` when it differs from
    the repository owner, `project`, and `stages` only when the user renamed them.
 4. Tell the user what the API cannot set up and they may want in the project's **Workflows**
@@ -164,7 +188,7 @@ indentation level.
 
 ```bash
 AUTOMATION config-show --check
-AUTOMATION config-show --repo <one scope entry> --module <one of its modules> --task module-migration --version next
+AUTOMATION config-show --repo <one scope entry> --candidates <one of its modules> --task module-migration --version next
 ```
 
 Fix every error; mention warnings. The final message gives the file path, the number of scope

@@ -75,7 +75,8 @@ recorded it, and assumes one version below the target when the history does not 
 (`references/pr-review-frame.md` 9.7 step 1).
 
 For `pr`-driven tasks (`pr-review`, `code-review`) `module` may be left out; it is then the set
-of modules the PR touches, all of them reviewed. When `module` is given, only those modules are
+of modules the PR touches, all of them reviewed that the scope allows (section 2a: they are
+candidates, not explicit modules). When `module` is given, only those modules are
 reviewed; other modules the PR touches are mentioned in the log but not reviewed. Section 9
 describes the frame both review skills share.
 
@@ -89,7 +90,7 @@ from the arguments and the defaults above.
 At the start of every task, after parsing the arguments:
 
 ```bash
-AUTOMATION config-show --repo <repo> [--github <github>] --module <module> --task <task> --version <version>
+AUTOMATION config-show --repo <repo> [--github <github>] [--module <module> | --candidates <modules>] --task <task> --version <version>
 ```
 
 It finds the file from the current folder upwards (`config` is null when there is none) and
@@ -103,12 +104,18 @@ prints `effective` (the defaults merged with the repo's scope entry), `workspace
 - **Version aliases**: `version`, `source_version` and a scope entry's `odoo_version` may be
   `current`, `next` or `previous` (or any other name under `versions`); `config-show` resolves
   them. A run with an alias but no configuration is a missing input (section 4).
-- **Scope**: when the file has a `scope` key, a task may only touch the repositories, modules,
-  versions and task types listed there. `in_scope: false` means: non-interactive run, finish
-  with a log of status `skipped` and the `reason`; interactive session, ask once whether to run
-  anyway for this one request (the answer does not change the file). For PR reviews without
-  `module`, review only the touched modules that are in scope and list the others in the log.
-  Without a `scope` key there is no restriction.
+- **Scope applies to general tasks only.** A module the caller names explicitly (`module=`
+  as an argument, or in the task block of a tracker issue) is always worked on, whatever the
+  scope says: pass it as `--module`, and `config-show` answers `in_scope: true` without
+  checking. The scope limits only the modules a task picks itself: the modules a PR touches
+  when a review has no `module`, the modules a discovery or batch run iterates over, the
+  modules a triage proposes. Pass those as `--candidates`; with a `scope` key, only the
+  repositories, modules, versions and task types listed there are worked on, the others are
+  listed in the log as skipped. `in_scope: false` (no candidate allowed) means: non-interactive
+  run, finish with a log of status `skipped` and the `reason`; interactive session, ask once
+  whether to run anyway for this one request (the answer does not change the file). Without a
+  `scope` key there is no restriction. The settings of a scope entry (`github`, `fork`, ...)
+  apply in every case.
 - **Workspace**: `workspace.odoo_bin`, `odoo_config`, `test_database` and `test_args` are the
   test setup of section 6.3; `commit_rules` and `pr_template` are the repository's own rules
   (section 6.4); read `notes` before starting.

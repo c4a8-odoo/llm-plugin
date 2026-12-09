@@ -99,9 +99,10 @@ scanning its checkouts and Odoo setup and asking what it cannot decide. Every
 task reads it through `odoo-task-core` (`automation.py config-show`):
 
 - explicit arguments > scope entry > `defaults` > built-in defaults;
-- with a `scope` key, automations only touch the listed repositories, modules,
-  versions and task types (non-interactive runs outside it end as `skipped`;
-  interactive ones ask once);
+- with a `scope` key, general automations (reviews without a module, discovery
+  and batch runs) only touch the listed repositories, modules, versions and task
+  types (non-interactive runs outside it end as `skipped`; interactive ones ask
+  once); a module named explicitly is never limited by the scope;
 - `versions` defines aliases, so `version=next source_version=current` works;
 - `workspace` holds `odoo_bin`, `odoo_config`, `test_database`, `test_args`,
   `commit_rules`, `pr_template` and `notes`; never secrets.

@@ -27,10 +27,13 @@ example a dev volume with odoo/, enterprise/ and an addons superproject).
   exclude     --path DIR
               adds DIR to .git/info/exclude of the repository that contains it, unless git
               already ignores it; local only, nothing is committed
-  config-show [--config FILE] [--repo R | --github OWNER/REPO] [--module M[,M]] [--task T] [--version V|current|next|..] [--check]
+  config-show [--config FILE] [--repo R | --github OWNER/REPO] [--module M[,M] | --candidates M[,M]] [--task T]
+              [--version V|current|next|..] [--check]
               prints JSON: the configuration file found (from the current folder upwards), the
               settings that apply to that repo (defaults merged with its scope entry), the
-              workspace settings, the resolved version alias, and whether the run is in scope;
+              workspace settings, the resolved version alias, and whether the run is in scope
+              (the scope limits general tasks only: an explicit --module is always in scope, while
+              --candidates, the modules a task found itself, are checked one by one);
               --check exits 1 when the file has errors
   scan-workspace [--root DIR] [--modules] [--no-gh]
               prints JSON: every git checkout of the workspace (submodules included) with its
@@ -468,6 +471,26 @@ def config_target(start):
         top = sup
 
 
+def working_repo(start, use_gh=True):
+    """GitHub repositories the working repository (where the configuration lives) points to:
+    candidates for the tracker, one entry per GitHub remote, with visibility when gh can tell."""
+    folder = os.path.dirname(find_config(start) or config_target(start))
+    found = []
+    for name, rslug in remotes_of(folder).items():
+        if not re.fullmatch(r"[^/\s:]+/[^/\s:]+", rslug):  # not a github.com remote
+            continue
+        entry = {"remote": name, "github": rslug}
+        if use_gh and shutil.which("gh"):
+            out, _ = gh_try(["api", f"repos/{rslug}", "--jq", "{full_name, visibility, has_issues}"])
+            if out:
+                info = json.loads(out)
+                entry.update({"github": info["full_name"], "visibility": info["visibility"],
+                              "has_issues": info["has_issues"]})
+        found.append(entry)
+    found.sort(key=lambda e: (e["remote"] != "origin", e["remote"]))
+    return {"path": os.path.normpath(folder), "remotes": found}
+
+
 def _as_list(value):
     if value is None:
         return None
@@ -715,6 +738,14 @@ def cmd_tracker_check(args):
         result["linked_projects"] = (((data.get("repository") or {}).get("projectsV2") or {}).get("nodes")) or []
     else:
         result["linked_projects_error"] = err
+    query = """query($l:String!){ repositoryOwner(login:$l){
+        ... on ProjectV2Owner{ projectsV2(first:50){ nodes{ number title url closed } } } } }"""
+    owned, err = gh_try(["api", "graphql", "--input", "-"], json.dumps({"query": query, "variables": {"l": t["owner"]}}))
+    if owned:
+        data = (json.loads(owned).get("data") or {}).get("repositoryOwner") or {}
+        result["owner_projects"] = [p for p in ((data.get("projectsV2") or {}).get("nodes") or []) if not p.get("closed")]
+    else:
+        result["owner_projects_error"] = err
     project = None
     if t["project"]:
         out, err = gh_try(["api", "graphql", "--input", "-"], json.dumps(
@@ -1011,8 +1042,10 @@ def cmd_config_show(args):
             .replace("{version_major}", (version or "").split(".")[0])
     result["workspace"] = ws
     result["entry"] = entry
-    # scope decision
-    if "scope" not in cfg:
+    # scope decision: the scope limits general tasks only; an explicitly given module is never limited
+    if args.module:
+        result.update({"in_scope": True, "reason": "module given explicitly: scope not applied"})
+    elif "scope" not in cfg:
         result.update({"in_scope": True, "reason": "configuration has no scope: every repo and module allowed"})
     elif not (args.repo or args.github):
         result.update({"in_scope": None, "reason": "pass --repo or --github to check the scope"})
@@ -1028,12 +1061,12 @@ def cmd_config_show(args):
             reasons.append(f"task {args.task} not in {allowed_tasks}")
         modules = _as_list(entry.get("modules")) or []
         per_module = {}
-        for mod in [m.strip() for m in (args.module or "").split(",") if m.strip()]:
+        for mod in [m.strip() for m in (args.candidates or "").split(",") if m.strip()]:
             per_module[mod] = "*" in modules or mod in modules
         if per_module:
             result["modules"] = per_module
             if not any(per_module.values()):
-                reasons.append("no requested module is listed")
+                reasons.append("no candidate module is listed")
         result["in_scope"] = not reasons
         result["reason"] = "; ".join(reasons) or "listed under scope"
     result["effective"] = effective
@@ -1077,7 +1110,7 @@ def cmd_scan_workspace(args):
             repos.append(info)
     print(json.dumps({"roots": [os.path.normpath(r) for r in dict.fromkeys(roots)],
                       "config": find_config(args.root), "config_target": config_target(args.root),
-                      "repos": repos}, indent=2))
+                      "working_repo": working_repo(args.root, not args.no_gh), "repos": repos}, indent=2))
 
 
 def cmd_find_checkout(args):
@@ -1332,7 +1365,9 @@ def main():
     p = sub.add_parser("exclude"); common(p, "path"); p.set_defaults(func=cmd_exclude)
     p = sub.add_parser("config-show")
     p.add_argument("--config"); p.add_argument("--root", default=".")
-    p.add_argument("--repo"); p.add_argument("--github"); p.add_argument("--module"); p.add_argument("--task")
+    p.add_argument("--repo"); p.add_argument("--github"); p.add_argument("--task")
+    p.add_argument("--module", help="modules the caller named explicitly: the scope is not applied")
+    p.add_argument("--candidates", help="modules the task found itself (PR, discovery): filtered by the scope")
     p.add_argument("--version"); p.add_argument("--check", action="store_true")
     p.set_defaults(func=cmd_config_show)
     def tracker(name, func):
