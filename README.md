@@ -42,7 +42,7 @@ In Claude Code:
 | Skill | What it does |
 |---|---|
 | `odoo-config` | Creates or updates `.odoo-automation.yml` in the working repository: tracker repository and project board, scope (repos, modules, versions, tasks), where PRs go and branches are pushed, version aliases, default mode and review policy, and how the workspace runs Odoo tests. Scans the workspace and submodules to propose the values. |
-| `odoo-orchestrator` | Works the tracker project one issue at a time: runs the topmost AI Queue issue with its task block and the human feedback, reports the result on the issue and hands it to Human Review. |
+| `odoo-orchestrator` | Works the tracker project as a runner for one Odoo version, one issue at a time: runs the topmost AI Queue issue of its version with its task block and the human feedback, reports the result on the issue and hands it to Human Review. |
 | `odoo-task-core` | Shared contract read first by every other skill: arguments, run modes, task log layout, OCA conventions, shared PR-review frame, mandatory closing security review. |
 | `odoo-pr-review` | Structural PR review: commit messages and PR title, one change per commit/PR, manifest, CI pipeline, style beyond pre-commit, README fragments. |
 | `odoo-code-review` | Functional PR review: does the change work, ORM/API correctness, access rights, migration scripts, meaningful tests, fit with the OCA ecosystem. |
@@ -125,11 +125,15 @@ New ──human──▶ AI Queue ──orchestrator──▶ AI Working ──r
 
 - Every issue starts in **New**. A human reviews it, comments, adjusts its task
   block (skill, arguments, mode) and moves it to **AI Queue**.
-- `/odoo-oca-automation:odoo-orchestrator` takes the topmost **AI Queue** item,
-  moves it to **AI Working**, runs the task skill with the human comments since
+- `/odoo-oca-automation:odoo-orchestrator version=19.0` is a runner for one
+  Odoo version: it takes the topmost **AI Queue** item of that version (the
+  `version=` in the task block), moves it to **AI Working**, runs the task skill with the human comments since
   the last run, posts a run report (result links, questions, proposed next step)
-  and moves it to **Human Review**. One issue at a time, guarded by a local
-  lock; `runs=all` keeps going until the queue is empty.
+  and moves it to **Human Review**. At most one issue per version is in **AI
+  Working**, guarded by a local lock per version and a re-check on the board;
+  runners of different versions work in parallel, and issues without a version
+  go to the runner started with `triage=true` (default: the `current` version).
+  `runs=all` keeps going until its version's queue is empty.
 - In **Human Review** the human answers or reviews the result (branch, draft PR,
   pending review, plan) and moves the issue back to **AI Queue** for the next
   step or to **Done**. The AI never moves anything to Done and never raises the

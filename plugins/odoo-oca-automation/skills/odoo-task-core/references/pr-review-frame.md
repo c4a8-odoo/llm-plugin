@@ -217,6 +217,6 @@ So in a `[MIG]` review every finding is sorted before it is written down.
 
 5. **No fix PRs in the review run.** The issues start in **New** and wait for a human, who
    queues the ones worth fixing; the `odoo-orchestrator` then runs `odoo-module-improvement`
-   for each, one at a time, as its own task with its own log and security review. The fix PR
+   for each, one at a time per version, as its own task with its own log and security review. The fix PR
    body references the migration PR so the migrator can pick the fix up with oca-port once it
    is merged. The final message of the review names the new issues and the project board.

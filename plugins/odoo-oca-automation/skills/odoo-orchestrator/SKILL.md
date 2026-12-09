@@ -1,6 +1,6 @@
 ---
 name: odoo-orchestrator
-description: Work the Odoo/OCA automation queue on the tracker project configured in .odoo-automation.yml - one issue at a time - take the topmost issue from the "AI Queue" stage, run the task skill its task block names (pr-review, code-review, module-migration, commit-porting, module-improvement) with the human feedback given since the last run, report the result on the issue and move it to "Human Review"; also triages free-text issues into a task block and keeps the board and issue states in sync. Use when the user asks to process, run or work the queue, start the next AI task, run the orchestrator, check what the AI should do next, or when a scheduled automation drives the tracker.
+description: Work the Odoo/OCA automation queue on the tracker project configured in .odoo-automation.yml as a runner for one Odoo version - one issue per version at a time - take the topmost issue of the runner's version from the "AI Queue" stage, run the task skill its task block names (pr-review, code-review, module-migration, commit-porting, module-improvement) with the human feedback given since the last run, report the result on the issue and move it to "Human Review"; also triages free-text issues into a task block and keeps the board and issue states in sync. Use when the user asks to process, run or work the queue, start the next AI task, run the orchestrator, check what the AI should do next, or when a scheduled automation drives the tracker.
 ---
 
 # Odoo automation orchestrator
@@ -25,8 +25,8 @@ into the AI Queue, and every AI result comes back to a human:
 | stage | who moves it out | meaning |
 |---|---|---|
 | New | human | every issue starts here; a human reads it, comments, adjusts the task block, and moves it to AI Queue (or Done) |
-| AI Queue | orchestrator | approved; the topmost item on the board runs next (drag to reorder) |
-| AI Working | orchestrator | one run in progress; never more than one item here |
+| AI Queue | orchestrator | approved; the topmost item of each Odoo version runs next on that version's runner (drag to reorder) |
+| AI Working | orchestrator | runs in progress; never more than one item per Odoo version |
 | Human Review | human | the AI finished a step, asks questions, or failed; the human answers in a comment and moves it back to AI Queue, or to Done |
 | Done | - | closed; nothing left to do |
 
@@ -34,8 +34,17 @@ Rules that hold in every run:
 
 - **The AI never moves an issue to Done or out of Human Review**, never approves its own
   proposal, and never starts work on an issue that is not in AI Queue.
-- **One run at a time.** The orchestrator holds a local lock for the whole run and starts a run
-  only when AI Working is empty. A run ends with the issue in Human Review, whatever happened.
+- **One run per Odoo version.** Every orchestrator run is a *runner* for one Odoo version (its
+  `version` argument: the version its workspace and Odoo are set up for). It picks only issues
+  of that version and starts a run only when AI Working holds no other issue of that version;
+  runners of different versions work in parallel. An issue's version is the `version=` of its
+  task block, the version the change lands on (the target of a migration or port), with
+  aliases (`current`, `next`, ...) resolved through the configuration. Issues without a
+  version (free text, or a block without `version=`) are picked only by a runner started with
+  `triage=true`. The runner holds a local lock per version for the whole run, and its claim is
+  checked again on the board (`tracker-claim`), so two runners of the same version on
+  different machines cannot both start. A run ends with the issue in Human Review, whatever
+  happened.
 - **The task block is the contract.** The run executes the block's `skill` and `args` as they
   stand in the issue body when the issue reached AI Queue. The AI may write a *proposal* into
   it at the end of a run (`status: proposed`, mode at most `draft`); moving the issue to AI
@@ -53,8 +62,10 @@ the `project` scope; when a call fails for a missing scope, stop and ask the use
 
 | key | meaning | default |
 |---|---|---|
+| `version` | the runner's Odoo version (alias allowed): only issues of this version are picked; required | - |
+| `triage` | also pick issues without a version (free text) for triage | `true` when `version` is the configuration's `current` version, else `false` |
 | `runs` | how many queue items to process in this invocation, one after another; `all` until the queue is empty | `1` |
-| `issue` | process this issue instead of the topmost; it must be in AI Queue | - |
+| `issue` | process this issue instead of the topmost; it must be in AI Queue and of the runner's version | - |
 | `dry_run` | show what would run, change nothing | `false` |
 | `sync` | run `tracker-sync` first | `true` |
 
@@ -64,23 +75,31 @@ the `project` scope; when a call fails for a missing scope, stop and ask the use
 AUTOMATION config-show --check                # tracker section present and valid
 AUTOMATION tracker-check                      # repo, project, stages, token scope
 AUTOMATION tracker-sync                       # skip with sync=false; --dry-run with dry_run=true
-AUTOMATION orchestrator-lock acquire --timeout-hours <tracker.lock_timeout_hours>
+AUTOMATION orchestrator-lock acquire --version <version> --timeout-hours <tracker.lock_timeout_hours>
 ```
+
+Check first that the workspace fits the runner's version: `find-odoo` reports an `odoo-bin` of
+that version (or the configuration's `workspace.odoo_bin` is one). A runner whose workspace runs
+another version stops and says so; it would test against the wrong Odoo.
 
 - No `tracker` in the configuration, no project, or missing stages: stop and point to the
   `odoo-config` skill.
-- The lock is held (exit 3) and younger than the timeout: another run is active. Stop without
-  changing anything and say which issue it holds.
+- The lock is held (exit 3) and younger than the timeout: a run of this version is active on
+  this machine. Stop without changing anything and say which issue it holds.
 - `stale_holder` in the acquire output: an earlier run died. Handle it like an item left in AI
   Working (next step).
 
 ## 2. Recover interrupted runs
 
 ```bash
-AUTOMATION tracker-list --stage ai_working
+AUTOMATION tracker-next --version <version> [--triage]
 ```
 
-An item in AI Working at this point belongs to a run that did not finish. For each: write a
+`working` lists the issues of the runner's version in AI Working (with `--triage`, unversioned
+ones count as their own group). Such an issue is a run that did not finish when it is the issue
+of this machine's `stale_holder`, or when it has not been updated for longer than
+`tracker.lock_timeout_hours` (`updated`). Otherwise a runner of the same version is still
+working on it elsewhere: stop without changing anything. For each interrupted one: write a
 run report (step 5) with status `interrupted`, what the local task log and the branch show
 (`logs/<version>/<repo>/<module>/...`, `git log` of the branch named in the log), and move it
 to Human Review. Never continue an interrupted run on your own: the human decides.
@@ -88,18 +107,23 @@ to Human Review. Never continue an interrupted run on your own: the human decide
 ## 3. Pick and claim
 
 ```bash
-AUTOMATION tracker-list --stage ai_queue      # board order: the first item is next
+AUTOMATION tracker-next --version <version> [--triage]   # next: topmost AI Queue item of this version
 AUTOMATION tracker-issue --issue <n>
 ```
 
-Take the first item (or the `issue` argument). Empty queue: release the lock and report "queue
-empty" with the counts per stage, and the issues waiting in New and Human Review (those need
-the user). Then claim it, before any other work:
+Take `next` (or the `issue` argument, which must be in AI Queue and of the runner's version).
+Empty queue for this version: release the lock and report "queue empty for <version>" with the
+counts per stage and version, the AI Queue issues of other versions (they wait for their
+runner), and the issues waiting in New and Human Review (those need the user). Then claim it,
+before any other work:
 
 ```bash
-AUTOMATION tracker-move --issue <n> --stage ai_working
-AUTOMATION orchestrator-lock update --issue <n>
+AUTOMATION tracker-claim --issue <n>              # exit 3: another issue of this version is in AI Working
+AUTOMATION orchestrator-lock update --version <version> --issue <n>
 ```
+
+A refused claim means another runner of the same version started first: stop without running
+anything.
 
 With `dry_run=true`, print the item, its task block and the feedback, and stop after releasing
 the lock.
@@ -165,7 +189,7 @@ linked from the report. They wait for a human like every other issue.
 Then release or keep going:
 
 ```bash
-AUTOMATION orchestrator-lock release          # after the last run of this invocation
+AUTOMATION orchestrator-lock release --version <version>   # after the last run of this invocation
 ```
 
 With `runs` > 1, go back to step 3 while the lock is still held. Stop early when a run failed in
@@ -174,5 +198,5 @@ a way that will repeat (gh or git unavailable, missing scope, broken checkout).
 ## 6. Final message
 
 Per processed issue: number, title, the skill that ran, its status and the link to the report.
-Then the board state: counts per stage and the issues waiting for the user (New and Human
+Then the board state: counts per stage and version, and the issues waiting for the user (New and Human
 Review), oldest first.

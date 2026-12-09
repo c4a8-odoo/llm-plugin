@@ -106,7 +106,8 @@ enable them; say so in the final message.
 
 The tracker (odoo-task-core section 2b) holds the work items as GitHub issues and stages them
 on a GitHub project: **New**, **AI Queue**, **AI Working**, **Human Review**, **Done**. The
-`odoo-orchestrator` skill works the AI Queue from it, one issue at a time.
+`odoo-orchestrator` skill works the AI Queue from it: one runner per Odoo version, each running
+one issue of its version at a time.
 
 1. **Repository.** Unless `tracker=` was given, ask one question for the `owner/repo` that
    stores the issues. Build the options from the scan, in this order:

@@ -2,6 +2,8 @@
 Body of a tracker issue (odoo-task-core section 2b). Write the issue in this shape; the task block
 is what the orchestrator runs once a human moves the issue to the AI Queue. Humans edit the block
 to change what runs (skill, arguments, mode); `status: proposed` means no human approved it yet.
+The `version=` in args (the version the change lands on) decides which runner picks the issue:
+only the orchestrator started for that Odoo version; without it, only a triage runner.
 -->
 {{One or two sentences: what should happen and why, for someone who reads nothing else.}}
 

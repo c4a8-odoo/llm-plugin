@@ -46,7 +46,12 @@ with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] 
   tracker-check   repo, linked projects, configured project, Status options, missing stages, scope
   tracker-setup   [--create-title T] [--link] [--stages] [--view NAME]: create/link the project,
                   add the stage options to its Status field, add a board view
-  tracker-list    [--stage S ...]: items in board order
+  tracker-list    [--stage S ...] [--version V|none]: items in board order, each with the Odoo
+                  version of its task block (target version, aliases resolved)
+  tracker-next    --version V [--triage]: for a runner of one Odoo version: its item in AI Working
+                  and the topmost AI Queue item of that version (unversioned ones with --triage)
+  tracker-claim   --issue N: AI Queue -> AI Working, undone when another issue of the same version
+                  is already in AI Working (exit 3); at most one per version
   tracker-issue   --issue N: body, parsed task block, key, runs so far, human feedback since the last run, stage
   tracker-create  --title T (--body .. | --body-file F) [--key K] [--stage new] [--label L ...]
                   [--security] [--require-private]: one issue per key; --security labels it with
@@ -55,7 +60,8 @@ with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] 
   tracker-set-task --issue N --set key=value ...: edit the task block in the issue body
   tracker-comment --issue N (--body .. | --body-file F) [--run]: --run marks an AI run report
   tracker-sync    [--dry-run]: open issues without a stage -> new; closed -> done; done but open -> close
-  orchestrator-lock acquire|update|release|status [--issue N] [--timeout-hours 6]: one AI run at a time
+  orchestrator-lock acquire|update|release|status --version V [--issue N] [--timeout-hours 6]:
+                  one AI run per Odoo version on this machine
 
 Global options (before the command): --log-root (default logs), --security-root (default
 security), --work-root (default work). Relative roots resolve
@@ -66,6 +72,7 @@ import configparser
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -621,7 +628,34 @@ def load_tracker(args):
             "project": int(project) if project else None, "status_field": t.get("status_field") or "Status",
             "stages": {**DEFAULT_STAGES, **(t.get("stages") or {})},
             "lock_timeout_hours": float(t.get("lock_timeout_hours") or 6),
-            "security_label": str(t.get("security_label") or "security")}
+            "security_label": str(t.get("security_label") or "security"),
+            "versions": config_versions(path)}
+
+
+def config_versions(path):
+    """Version aliases of the configuration (versions: plus the older defaults.*_version keys)."""
+    if not path:
+        return {}
+    cfg = parse_yaml(read(path)) or {}
+    out = {k[: -len("_version")]: str(v) for k, v in (cfg.get("defaults") or {}).items() if k in LEGACY_VERSION_KEYS}
+    out.update({k: str(v) for k, v in (cfg.get("versions") or {}).items()})
+    return out
+
+
+def issue_version(body, versions):
+    """Odoo version an issue's task block targets: `version=` in its args (or a `version:` line),
+    aliases resolved; None for an issue without a task block or without a version."""
+    task = parse_task_block(body or "") or {}
+    value = task.get("version")
+    if not value:
+        try:
+            tokens = shlex.split(task.get("args") or "")
+        except ValueError:
+            tokens = (task.get("args") or "").split()
+        value = next((tok.split("=", 1)[1] for tok in tokens if tok.startswith("version=")), None)
+    if not value:
+        return None
+    return versions.get(value, value)
 
 
 PROJECT_Q = """query($owner:String!,$number:Int!,$field:String!){ repositoryOwner(login:$owner){ id
@@ -656,7 +690,7 @@ def option_for(project, t, stage):
 ITEMS_Q = """query($id:ID!,$field:String!,$after:String){ node(id:$id){ ... on ProjectV2{
   items(first:100, after:$after, orderBy:{field:POSITION, direction:ASC}){ pageInfo{ hasNextPage endCursor }
     nodes{ id isArchived fieldValueByName(name:$field){ ... on ProjectV2ItemFieldSingleSelectValue{ name } }
-      content{ __typename ... on Issue{ number title url state updatedAt repository{ nameWithOwner } }
+      content{ __typename ... on Issue{ number title url state updatedAt body repository{ nameWithOwner } }
                ... on PullRequest{ number title url state updatedAt repository{ nameWithOwner } }
                ... on DraftIssue{ title } } } } } } }"""
 
@@ -674,7 +708,8 @@ def project_items(project, t):
             items.append({"item_id": node["id"], "type": c.get("__typename"), "number": c.get("number"),
                           "title": c.get("title"), "url": c.get("url"), "state": c.get("state"),
                           "repo": (c.get("repository") or {}).get("nameWithOwner"), "updated": c.get("updatedAt"),
-                          "stage": names.get(str(status).lower()) if status else None, "stage_name": status})
+                          "stage": names.get(str(status).lower()) if status else None, "stage_name": status,
+                          "version": issue_version(c.get("body"), t.get("versions") or {}) if c.get("__typename") == "Issue" else None})
         if not page["pageInfo"]["hasNextPage"]:
             return items
         after = page["pageInfo"]["endCursor"]
@@ -816,7 +851,57 @@ def cmd_tracker_list(args):
     items = project_items(project, t)
     if args.stage:
         items = [i for i in items if i["stage"] in args.stage]
+    if args.version:
+        wanted = runner_version(t, args.version)
+        items = [i for i in items if i["version"] == wanted]
     print(json.dumps({"project": project["url"], "items": items}, indent=2))
+
+
+def runner_version(t, value):
+    """'none' selects issues without a version; aliases resolve through the configuration."""
+    return None if str(value).lower() == "none" else t["versions"].get(value, value)
+
+
+def cmd_tracker_next(args):
+    """What a runner for one Odoo version may do next: its version's item in AI Working (a run in
+    progress or an interrupted one) and the topmost AI Queue item of its version."""
+    t = load_tracker(args)
+    project = get_project(t)
+    version = runner_version(t, args.version)
+    items = [i for i in project_items(project, t) if i["type"] == "Issue"]
+    mine = [i for i in items if i["version"] == version]
+    queue = [i for i in mine if i["stage"] == "ai_queue"]
+    working = [i for i in mine if i["stage"] == "ai_working"]
+    triage_working = []
+    if args.triage and version is not None:
+        # unversioned issues are a group of their own: one triage at a time
+        triage_working = [i for i in items if i["stage"] == "ai_working" and i["version"] is None]
+        if not triage_working:
+            queue += [i for i in items if i["stage"] == "ai_queue" and i["version"] is None]
+    nxt = None if working else (queue[0] if queue else None)
+    print(json.dumps({"version": version, "working": working + triage_working, "next": nxt,
+                      "queued": len(queue), "blocked_by_working": bool(working and queue)}, indent=2))
+
+
+def cmd_tracker_claim(args):
+    """Move an AI Queue issue to AI Working for a runner, then re-read the board: when another
+    issue of the same version is in AI Working (a second runner was faster), move it back."""
+    t = load_tracker(args)
+    project = get_project(t)
+    n = issue_number(args.issue)
+    items = [i for i in project_items(project, t) if i["type"] == "Issue"]
+    item = next((i for i in items if i["number"] == n), None)
+    if not item or item["stage"] != "ai_queue":
+        print(json.dumps({"claimed": False, "reason": f"issue #{n} is not in AI Queue"}, indent=2))
+        sys.exit(3)
+    set_stage(project, t, item["item_id"], "ai_working")
+    others = [i for i in project_items(project, t)
+              if i["type"] == "Issue" and i["stage"] == "ai_working" and i["number"] != n and i["version"] == item["version"]]
+    if others:
+        set_stage(project, t, item["item_id"], "ai_queue")
+        print(json.dumps({"claimed": False, "reason": f"version {item['version']} already has #{others[0]['number']} in AI Working"}, indent=2))
+        sys.exit(3)
+    print(json.dumps({"claimed": True, "number": n, "version": item["version"]}, indent=2))
 
 
 def cmd_tracker_issue(args):
@@ -961,7 +1046,7 @@ def cmd_tracker_sync(args):
 
 
 def cmd_orchestrator_lock(args):
-    path = os.path.join(args.log_root, "orchestrator.lock")
+    path = os.path.join(args.log_root, f"orchestrator-{slug(args.version or 'none')}.lock")
     now = datetime.now()
     holder = json.loads(read(path)) if os.path.exists(path) else None
     age = (now - datetime.fromisoformat(holder["started"])).total_seconds() / 3600 if holder else None
@@ -972,7 +1057,7 @@ def cmd_orchestrator_lock(args):
             print(json.dumps({"acquired": False, "holder": holder, "age_hours": round(age, 2)}, indent=2))
             sys.exit(3)
         ensure_excluded(args.log_root)
-        write(path, json.dumps({"started": now.isoformat(timespec="seconds"), "issue": args.issue}))
+        write(path, json.dumps({"started": now.isoformat(timespec="seconds"), "version": args.version, "issue": args.issue}))
         print(json.dumps({"acquired": True, "stale_holder": holder}, indent=2))
     elif args.action == "update":
         if not holder:
@@ -1384,6 +1469,10 @@ def main():
     p.add_argument("--create-title"); p.add_argument("--link", action="store_true")
     p.add_argument("--stages", action="store_true"); p.add_argument("--view")
     p = tracker("tracker-list", cmd_tracker_list); p.add_argument("--stage", action="append", choices=list(DEFAULT_STAGES))
+    p.add_argument("--version", help="only issues of this Odoo version (alias allowed); 'none' for unversioned")
+    p = tracker("tracker-next", cmd_tracker_next); p.add_argument("--version", required=True)
+    p.add_argument("--triage", action="store_true", help="also offer unversioned issues (free text, triage)")
+    p = tracker("tracker-claim", cmd_tracker_claim); p.add_argument("--issue", required=True)
     p = tracker("tracker-issue", cmd_tracker_issue); p.add_argument("--issue", required=True)
     p = tracker("tracker-create", cmd_tracker_create); p.add_argument("--title", required=True)
     p.add_argument("--body"); p.add_argument("--body-file"); p.add_argument("--key")
@@ -1400,6 +1489,7 @@ def main():
     p = tracker("tracker-sync", cmd_tracker_sync); p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("orchestrator-lock"); p.add_argument("action", choices=["acquire", "update", "release", "status"])
     p.add_argument("--issue"); p.add_argument("--timeout-hours", type=float, default=6)
+    p.add_argument("--version", help="the runner's Odoo version: one lock per version")
     p.set_defaults(func=cmd_orchestrator_lock)
     p = sub.add_parser("scan-workspace")
     p.add_argument("--root", default="."); p.add_argument("--depth", type=int, default=4)

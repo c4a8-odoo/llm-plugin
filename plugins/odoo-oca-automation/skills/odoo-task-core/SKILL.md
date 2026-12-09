@@ -138,7 +138,9 @@ tracker:
 
 Stages of the project's Status field: **New**, **AI Queue**, **AI Working**, **Human Review**,
 **Done**. Humans review every new issue and every AI result; the `odoo-orchestrator` skill runs
-the AI Queue one issue at a time. Its skill describes the full flow.
+the AI Queue: one runner per Odoo version, each picking only issues whose task block targets its
+version (`version=`, aliases resolved), with at most one issue per version in AI Working. Its
+skill describes the full flow.
 
 Task skills use the tracker in two ways:
 

@@ -38,14 +38,15 @@ versions:
 
 # Tracker: GitHub issues for work that waits for a human or the AI queue (odoo-task-core 2b,
 # odoo-orchestrator). Every issue starts in New; a human reviews it and moves it to AI Queue; the
-# orchestrator runs one issue at a time (AI Working) and hands the result back (Human Review);
+# orchestrator, started as a runner for one Odoo version, runs one issue of that version at a time
+# (AI Working: at most one issue per version) and hands the result back (Human Review);
 # a human moves it back to AI Queue for the next step, or to Done.
 tracker:
   github: acme/odoo-automation   # private or internal repository holding the issues
   project_owner: acme            # owner of the project board; default the repository owner
   project: 0                     # project number; 0 = no board yet (issues only)
   status_field: Status
-  lock_timeout_hours: 6          # an orchestrator run older than this counts as interrupted
+  lock_timeout_hours: 6          # a run (lock or AI Working issue) idle longer counts as interrupted
   security_label: security       # label of security-finding issues (private or internal trackers only)
   stages:                        # option names on the board: rename the values, keep the keys
     new: New
