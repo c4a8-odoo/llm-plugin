@@ -1,15 +1,17 @@
 ---
 name: odoo-security-review
-description: Local-only security analysis of an Odoo/OCA module (access rights, record rules, sudo, SQL injection, controllers, QWeb/XSS, file handling, secrets, external calls). Runs automatically as the LAST step of every odoo-* task (PR review, code review, migration, porting, improvement; a combined PR + code review on one head gets a single security review) and whenever the user asks for a security review, audit, vulnerability check or hardening of an Odoo module or PR. Writes the report next to the task log and records medium-or-higher findings under security/<odoo_version>/<repo>/<module>/. Never posts anything to GitHub.
+description: Local-only security analysis of an Odoo/OCA module (access rights, record rules, sudo, SQL injection, controllers, QWeb/XSS, file handling, secrets, external calls). Runs automatically as the LAST step of every odoo-* task (PR review, code review, migration, porting, improvement; a combined PR + code review on one head gets a single security review) and whenever the user asks for a security review, audit, vulnerability check or hardening of an Odoo module or PR. Writes the report next to the task log, records medium-or-higher findings under security/<odoo_version>/<repo>/<module>/ and, when the configured tracker repository is private or internal, files each of them as a tracker issue labelled security. Never posts to PRs, public repositories or upstream issues.
 ---
 
 # Odoo security review
 
 Follow `odoo-task-core` for arguments and log locations. This skill produces two things and
 nothing else: a report file next to the task log, and one finding file per medium-or-higher
-issue in the security folder. Nothing it produces leaves the machine. Maintainers decide what
-to disclose and how; an automation publishing an exploit path to a public PR would do real harm,
-so even in `full` mode this skill never comments, pushes or opens issues.
+issue in the security folder, and, only when the configured tracker repository is private or
+internal, one labelled tracker issue per such finding (step 7). Nothing else leaves the machine.
+Maintainers decide what to disclose and how; an automation publishing an exploit path to a
+public PR would do real harm, so even in `full` mode this skill never comments on PRs, pushes,
+or opens issues anywhere but in that private tracker.
 
 ## When it runs
 
@@ -45,7 +47,7 @@ so even in `full` mode this skill never comments, pushes or opens issues.
    using the body format in `assets/finding-body-template.md`:
 
    ```bash
-   python .claude/skills/odoo-task-core/scripts/automation.py finding --version 19.0 --repo partner-contact --module partner_contact_access_link --pr pr-1234 --severity high --title "Public controller returns contacts of any company" --location "controllers/main.py:57" --cwe CWE-639 --body-file finding.md --min-severity medium
+   AUTOMATION finding --version 19.0 --repo partner-contact --module partner_contact_access_link --pr pr-1234 --severity high --title "Public controller returns contacts of any company" --location "controllers/main.py:57" --cwe CWE-639 --body-file finding.md --min-severity medium
    ```
 
    Pass the caller's `security_min_severity` as `--min-severity` and, when given,
@@ -55,8 +57,32 @@ so even in `full` mode this skill never comments, pushes or opens issues.
    read that index: if the same issue is already listed and still `open`, do not add a duplicate;
    mention in the report that it is already tracked and, if the status changed (fixed by this PR),
    edit the status cell of the existing row and finding file to `fixed <date> <pr>`.
-7. **Report back** to the parent task: counts per severity, the report file name, and the list of
-   `introduced` findings at or above `block_full_on_severity`. The parent writes only the counts
+7. **Track findings in a private tracker.** When the project configuration has a `tracker`
+   (odoo-task-core section 2b) and its repository is **private or internal**, every finding
+   recorded in step 6 also becomes a tracker issue in **New**, labelled with
+   `tracker.security_label` (default `security`). The body is the finding file's content plus a
+   task block a human can approve to fix it, and a `## Origin` table (version, repo, module, PR,
+   severity, introduced or pre-existing, local finding file):
+
+   ```text
+   skill: odoo-module-improvement
+   args: mode=draft version=<version> repo=<repo> github=<github> module=<module> task="harden: <title>"
+   status: proposed
+   ```
+
+   ```bash
+   AUTOMATION tracker-create --security --title "[security][<severity>] <module>: <title>" --body-file issue.md --key security/<repo>/<module>/<version>/<slug of the title>
+   ```
+
+   `--security` adds the label and refuses (exit 4, nothing created) when the tracker is public:
+   then the finding stays local only, and the report says so. `created: false` means the
+   finding is already tracked: comment on that issue only when something changed (new PR where
+   it shows up, fixed by this PR). Add the issue URL to the report next to the finding. A
+   finding below `security_min_severity` gets no issue. The fix PR the human may later queue is
+   an ordinary public PR: its body and commits use the safe public wording of "What to say to
+   the maintainers", never the issue's details.
+8. **Report back** to the parent task: counts per severity, the report file name, the tracker
+   issues created or updated (step 7), and the list of `introduced` findings at or above `block_full_on_severity`. The parent writes only the counts
    and file name into its task log.
 
 ## What to say to the maintainers

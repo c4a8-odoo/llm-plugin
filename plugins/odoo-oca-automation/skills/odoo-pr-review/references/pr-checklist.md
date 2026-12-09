@@ -9,7 +9,7 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 | check | level |
 |---|---|
 | Title `[<version>][TAG] module: summary`; base branch = version | S (B if wrong branch) |
-| One logical change per PR; `[MIG]` PRs contain no new behaviour; an included bug fix is never commented on but tracked as a source-version task with a fix-PR offer (task-core 9.7) | B |
+| One logical change per PR; `[MIG]` PRs contain no new behaviour; an included bug fix is never commented on but tracked as a source-version tracker issue (task-core 9.7) | B |
 | PR body explains the change and how to test; links the issue (`Closes #`, `Related to #`) or the migration issue (`Part of #`); ports say `Forward-port of #` / `Backport of #` | S |
 | Not a duplicate of an open PR for the same module and topic (`gh pr list --search`) | S |
 | Draft status matches the author's intent (a draft asking for review is fine; a ready PR with "WIP" in the title is not) | N |
@@ -30,7 +30,7 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 
 | check | class | level |
 |---|---|---|
-| Manifest `version` untouched (the OCA bot bumps at merge); the review summary names the bump size for the merge command (patch/minor/major; nobump for README/CI only). A manual bump is a remark to revert, except when migration scripts need the folder name | FIX, IMP, REF | S |
+| Manifest `version` untouched (the OCA bot bumps at merge; without the bot, the repository's habit, see oca-conventions); the review summary names the bump size for the merge command (patch/minor/major; nobump for README/CI only). A manual bump is a remark to revert, except when migration scripts need the folder name | FIX, IMP, REF | S |
 | `[MIG]`: version `X.0.1.0.0`, `installable: True`, old `migrations/` folders removed | MIG | B |
 | `[ADD]`: all manifest keys per OCA conventions (`name`, `summary`, `version`, `category`, `website` = repo URL, `author` includes "Odoo Community Association (OCA)", `license`, `depends`, `data`, `demo`, `development_status`, `maintainers`), icon, readme fragments, `security/`, `tests/` | ADD | B |
 | `depends` minimal and complete (every `env[...]`, `_inherit`, xml `ref`, `inherit_id` has a dependency); every dependency installable on the target branch | all | S |

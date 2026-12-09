@@ -1,1 +1,0 @@
-echo "Test script executed successfully."

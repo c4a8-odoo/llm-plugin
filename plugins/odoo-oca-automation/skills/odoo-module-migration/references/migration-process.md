@@ -5,32 +5,41 @@ Based on the OCA/maintainer-tools wiki page "Migration to version X.0" (one page
 target version once per run; it carries the version-specific notes that this file summarises.
 
 Placeholders: `SRC` source version (18.0), `TGT` target version (19.0), `MOD` module, `REPO`
-repo name, `OWNER/REPO` upstream slug, `FORK` fork owner, `CHECKOUT` the local checkout and
-`UPSTREAM` its remote for `OWNER/REPO` (both from `find-checkout`, odoo-task-core section 6).
+repo name, `OWNER/REPO` the `github` slug (where the PR goes), `SRC_OWNER/SRC_REPO` the
+`source_github` slug (default `OWNER/REPO`), `FORK` the `fork` slug, `CHECKOUT` the local
+checkout, `UPSTREAM`, `SOURCE` and `FORK_REMOTE` its remotes for those three (all from
+`find-checkout`, odoo-task-core section 6), `WORK` the `work_root`.
 
 ## 1. Find or create the checkout, then branch
 
 Run `find-checkout` first (odoo-task-core section 6). Reuse a checkout of `OWNER/REPO` that is
-already in the workspace; add a worktree from it only when needed; clone only when
-none exists. `CHECKOUT`, `UPSTREAM` and `FORK_REMOTE` come from its output.
+already in the workspace, a submodule of a dev workspace included; add a worktree from it only
+when needed; clone only when none exists.
 
 ```bash
-python .claude/skills/odoo-task-core/scripts/automation.py find-checkout --github OWNER/REPO --fork-owner FORK
+AUTOMATION find-checkout --github OWNER/REPO --source-github SRC_OWNER/SRC_REPO --fork FORK   # or --fork-owner
+# run the commands listed in checkout.missing_remotes (adds SOURCE, UPSTREAM or FORK_REMOTE)
 # "use":      cd CHECKOUT                      # working tree must be clean for oca-port
 # "worktree": git -C CHECKOUT fetch UPSTREAM TGT
-#             git -C CHECKOUT worktree add --detach CHECKOUT/../REPO-TGT-mig-MOD UPSTREAM/TGT
-#             cd CHECKOUT/../REPO-TGT-mig-MOD
-# "clone":    gh repo clone OWNER/REPO work/REPO -- --branch TGT && cd work/REPO   # UPSTREAM=origin
-git remote add fork https://github.com/FORK/REPO.git   # only when fork_remote was null
-git fetch UPSTREAM SRC TGT
+#             git -C CHECKOUT worktree add --detach WORK/REPO-TGT-mig-MOD UPSTREAM/TGT
+#             cd WORK/REPO-TGT-mig-MOD
+# "clone":    gh repo clone OWNER/REPO WORK/REPO -- --branch TGT && cd WORK/REPO   # UPSTREAM=origin
+git fetch SOURCE SRC
+git fetch UPSTREAM TGT
 ```
+
+In a submodule checkout, note the `head` it was on (odoo-task-core 6.2): oca-port switches it to
+the new branch, which is what the workspace's Odoo will then load.
 
 Do not create the `TGT-mig-MOD` branch yourself: oca-port creates it in step 2 (if it already
 exists, oca-port asks whether to recreate it). oca-port also checks out a local `TGT` branch
 first; if that fails because `TGT` is checked out in another worktree, run from that checkout
 (when clean) or from a fresh clone.
 
-Use `UPSTREAM/SRC` and `UPSTREAM/TGT` wherever the steps below refer to the upstream branches.
+Use `SOURCE/SRC` and `UPSTREAM/TGT` wherever the steps below refer to the source and target
+branches. oca-port's `--upstream-org` and `--repo-name` name the repository whose PRs explain
+the source history: `SRC_OWNER` and `SRC_REPO` (needed whenever the remote URL's repository
+name differs from the original, e.g. a fork named `module-oca-REPO`).
 
 ## 2. Bring the module with its history (oca-port, mandatory)
 
@@ -44,10 +53,10 @@ with `blocked` (`oca-port unavailable: <error>`). Checked against oca-port 0.25;
 oca-port --help >/dev/null || pip install --user oca-port     # or: pipx install oca-port
 export GITHUB_TOKEN="$(gh auth token)"
 # read-only check, keep it in the log; expect "process": "migrate"
-oca-port UPSTREAM/SRC UPSTREAM/TGT MOD --upstream-org OWNER --fetch --output json \
+oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO --fetch --output json \
   > LOGDIR/<stamp>_oca-port-check.json
 # migrate: answers "y" to "Migrate MOD from SRC to TGT?"; nothing past it on purpose
-printf 'y\n' | oca-port UPSTREAM/SRC UPSTREAM/TGT MOD --upstream-org OWNER \
+printf 'y\n' | oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO \
   --destination TGT-mig-MOD --verbose 2>&1 | tee LOGDIR/<stamp>_oca-port-run.log
 git log --format='%h %an %ad %s' UPSTREAM/TGT..TGT-mig-MOD
 ```
@@ -127,10 +136,15 @@ after the `[MIG]` commit in the same PR and mention them in the body.
 
 ## 5. Test
 
+Use the workspace's own Odoo first (odoo-task-core section 6.3):
+
 ```bash
-# with a local Odoo TGT checkout + database
-python odoo-bin -d test_MOD -i MOD --test-enable --stop-after-init --addons-path=<paths>
-# or with docker (example; adapt image/version)
+AUTOMATION find-odoo --module-dir CHECKOUT/MOD
+# read the reported project files (launch/task/settings, compose, Makefile, README) for the
+# database options and test database naming this workspace uses, then, with an odoo-bin of TGT:
+python ODOO_BIN -c CONFIG -d TEST_DB -i MOD --test-enable --stop-after-init --test-tags /MOD
+#   add --addons-path=CHECKOUT,<config addons_path> when covers_module_dir is false (clone, worktree)
+# no Odoo in the workspace: a disposable container (example; adapt image/version)
 docker run --rm -v "$PWD":/mnt/extra-addons odoo:TGT -d test -i MOD --test-enable --stop-after-init
 ```
 
@@ -140,17 +154,21 @@ XML, `pre-commit run -a`, and a careful read of every view against the target sc
 ## 6. Push and PR
 
 ```bash
-git push -u fork TGT-mig-MOD
-gh pr create --repo OWNER/REPO --base TGT --head FORK:TGT-mig-MOD \
+git push -u FORK_REMOTE TGT-mig-MOD
+# HEAD_REF: FORK_OWNER:TGT-mig-MOD for a fork, TGT-mig-MOD when FORK is OWNER/REPO itself
+gh pr create --repo OWNER/REPO --base TGT --head HEAD_REF \
   --title "[TGT][MIG] MOD: Migration to TGT" --body-file pr-body.md --draft   # drop --draft in full mode
 ```
 
-PR body template:
+PR body template (when the repository ships its own PR template, e.g.
+`.github/pull_request_template.md` or a migration PR body file in the workspace, fill that one
+and keep the facts below):
 
 ```markdown
 Migration of `MOD` from SRC to TGT.
 
-Part of #<migration issue number>
+Part of <migration issue: #n in the same repo, owner/repo#n otherwise; drop the line when there is none>
+<when github is a fork and its parent has a [MIG] PR for MOD: "Upstream: <url>">
 
 **Changes beyond the mechanical migration**
 - <bullet per notable adaptation, e.g. "attrs replaced by invisible/readonly expressions">
@@ -160,14 +178,16 @@ Part of #<migration issue number>
 - <tests run locally: yes/no; what CI should show>
 ```
 
-Full mode only, if the module was unclaimed on the migration issue:
+Full mode only, if there is a migration issue in `OWNER/REPO` (or `migration_issue`) and the
+module was unclaimed on it:
 
 ```bash
-gh issue comment <migration issue> --repo OWNER/REPO --body "Working on MOD: #<pr number>"
+gh issue comment <issue number> --repo <issue repo> --body "Working on MOD: <pr url>"
 ```
 
 ## 7. After merge (not for the automation)
 
-The OCA bot adds the module to the migration issue checklist and regenerates translations.
+In OCA repositories the bot adds the module to the migration issue checklist and regenerates
+translations; other repositories may have no bot, which changes nothing for the PR itself.
 Nothing to do; note in **Follow-ups** which SRC PRs oca-port reported as not yet ported so a
 `odoo-commit-porting` task can pick them up.

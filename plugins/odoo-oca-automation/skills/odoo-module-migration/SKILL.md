@@ -1,6 +1,6 @@
 ---
 name: odoo-module-migration
-description: Migrate an OCA/Odoo module from one Odoo version to the next (for example 18.0 to 19.0, or 19.0 to the next version 20.0) following the OCA migration process (claim on the migration issue, branch from the target version, bring the commit history with oca-port (mandatory), pre-commit commit, adapt code to the target API, bump version, regenerate README, run tests, open the MIG PR). Use whenever the user asks to migrate, port a module to a new version, 'make module X work on 20.0', or an automation iterates over not-yet-migrated modules. Follows odoo-task-core and ends with odoo-security-review.
+description: Migrate an OCA/Odoo module (in an OCA repository, a company fork of one, or an own addons repository, standalone or as a submodule of a dev workspace) from one Odoo version to the next (for example 18.0 to 19.0, or 19.0 to the next version 20.0) following the OCA migration process (claim on the migration issue, branch from the target version, bring the commit history with oca-port (mandatory), pre-commit commit, adapt code to the target API, bump version, regenerate README, run tests, open the MIG PR). Use whenever the user asks to migrate, port a module to a new version, 'make module X work on 20.0', or an automation iterates over not-yet-migrated modules. Follows odoo-task-core and ends with odoo-security-review.
 ---
 
 # Odoo module migration
@@ -17,20 +17,27 @@ module's own tests and your reading of the target-version core. The history step
 
 ## 1. Preflight (every mode)
 
-1. Migration issue: `gh issue list --search "Migration to version <target> in:title"`. Read it:
-   is the module listed, already claimed, or already migrated? Also
-   `gh pr list --state all --search "[MIG] <module> in:title"`. An open or merged `[MIG]` PR
-   means stop with status `skipped` and a log line pointing to it. A stale one (no activity for
-   months, conflicts) is noted; you may still proceed in draft/full but the PR body must
-   reference it and offer to supersede.
+1. Migration issue: `migration_issue` when given, otherwise
+   `gh issue list --repo <github> --search "Migration to version <target> in:title"` (a company
+   fork or own repository often has none: then there is no issue to reference or claim). Read
+   it: is the module listed, already claimed, or already migrated? Also
+   `gh pr list --repo <github> --state all --search "[MIG] <module> in:title"`. An open or merged
+   `[MIG]` PR in `github` means stop with status `skipped` and a log line pointing to it. A stale
+   one (no activity for months, conflicts) is noted; you may still proceed in draft/full but the
+   PR body must reference it and offer to supersede. When `github` is a fork, run the same PR
+   search in its parent and in `source_github` (read-only, odoo-task-core section 6.4): a
+   merged migration there is usually the better base (port its history instead, with
+   `source_github` set to it, or ask the caller); an open one is referenced in the PR body.
 2. Dependencies: every module in `depends` must be installable on the target branch (in the same
-   repo or in another OCA repo / core). A missing dependency is a `blocked` log entry naming the
+   repo or in another OCA repo / core). In a workspace with an Odoo config, the target-version
+   `addons_path` that `find-odoo` reports shows what is available locally; an open `[MIG]` PR of
+   a dependency can be pulled in temporarily through `test-requirements.txt` as OCA does. A missing dependency is a `blocked` log entry naming the
    dependency and the repo where its migration is pending; in `plan` mode it becomes the first item
    of the plan.
 3. Target-version core differences: for the Odoo core modules the module inherits from, skim the
    target `odoo/addons/<core module>` for renamed fields/methods the module touches (`git grep`
-   each overridden method name in the core checkout, or the GitHub web view when no core clone
-   exists).
+   each overridden method name in the core checkout, which `find-odoo` locates in a workspace,
+   or the GitHub web view when no core checkout exists).
 
 ## 2. Plan mode
 
@@ -39,7 +46,7 @@ status, the list of changes expected per file (from `version-changes.md` greps o
 module), estimated risk, test situation, the bot and Weblate commits of the source history
 that the squash rules would report (`odoo-task-core/references/oca-conventions.md`; report
 only), and the exact commands of the skeleton. No branch, no
-clone writes beyond `work/` if a clone is needed to grep; reuse an existing checkout found by
+clone writes beyond `work_root` if a clone is needed to grep; reuse an existing checkout found by
 `find-checkout` and read the branches with `git show`/`git grep` without switching.
 
 ## 3. Draft and full modes
@@ -47,7 +54,8 @@ clone writes beyond `work/` if a clone is needed to grep; reuse an existing chec
 Execute `references/migration-process.md`. Key judgement points:
 
 - **oca-port is mandatory.** The history is brought over only with
-  `oca-port UPSTREAM/<source> UPSTREAM/<target> <module> --destination <target>-mig-<module>`
+  `oca-port SOURCE/<source> UPSTREAM/<target> <module> --destination <target>-mig-<module>`
+  (`SOURCE` = `UPSTREAM` unless `source_github` differs from `github`)
   (recipe in `references/migration-process.md` section 2). No `git format-patch | git am`, no
   copying the module folder: oca-port is how OCA tooling later recognises which source PRs the
   migration already contains, and a hand-made history makes every one of them show up as
@@ -65,9 +73,11 @@ Execute `references/migration-process.md`. Key judgement points:
   ideas under **Follow-ups** for `odoo-module-improvement`).
 - **Migration scripts.** Remove `migrations/<old versions>/`. Add `migrations/<target>.1.0.0/`
   only if the target core renamed something the module stored data in.
-- **Tests.** If an Odoo instance of the target version is available (`workdir` with an
-  `odoo-bin`, or docker as described in the process reference), run the module tests and fix
-  failures. If not, say so in the log and in the PR body ("tests not run locally; relying on CI").
+- **Tests.** Run the module tests with the workspace's Odoo of the target version and fix
+  failures (odoo-task-core section 6.3: `find-odoo`, the project's own config and test
+  conventions first, a generic `odoo-bin` or docker run only when the workspace has none). If no
+  Odoo of the target version can run, say so in the log and in the PR body ("tests not run
+  locally; relying on CI").
 - **README.** Update `readme/` fragments if the behaviour differs; add yourself/the automation
   owner to `CONTRIBUTORS.rst`; regenerate `README.rst` via pre-commit or `oca-gen-addon-readme`.
 - **Commit** `[MIG] <module>: Migration to <target>` with all adaptation changes.
@@ -80,8 +90,10 @@ Execute `references/migration-process.md`. Key judgement points:
   apply them, and do not reword or drop history commits. List each candidate on one line (short
   SHA, subject, target, reorder caveat) in the log's **Outcome** and in the final message to
   the user, with "squash candidates: 0" when there are none. The user decides whether to squash.
-- **PR**: draft mode opens a draft PR; full mode opens it ready for review and comments on the
-  migration issue ("Working on <module>: #<pr>") if the module was unclaimed. PR body from
+- **PR** in `github`: draft mode opens a draft PR; full mode opens it ready for review and,
+  when there is a migration issue (preflight step 1), comments on it ("Working on <module>:
+  <pr url>") if the module was unclaimed. Never claim on an issue outside `github` and
+  `migration_issue`. PR body from
   `references/migration-process.md`; a draft PR never contains `@` mentions (odoo-task-core
   section 6).
 

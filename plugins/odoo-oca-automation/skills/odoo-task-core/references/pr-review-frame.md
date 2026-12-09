@@ -12,7 +12,7 @@ are referenced from the skills as "task-core section 9".
    review only the named modules and list the others under **Context** in the log.
 3. `gh pr diff`, `gh pr checks`, existing inline comments and reviews. If a maintainer already
    asked for changes that are still open, your review adds to it rather than restating it.
-4. Fetch the head into the local clone (`git fetch <upstream_remote> pull/N/head:pr-N` in the checkout found by `find-checkout`, odoo-task-core section 6) when you need to
+4. Fetch the head into the local clone (`git fetch UPSTREAM pull/N/head:pr-N` in the checkout found by `find-checkout`, odoo-task-core section 6) when you need to
    read files beyond the diff, run `pre-commit`, or inspect tests. Reading the whole module is
    the norm for `[MIG]` and `[ADD]` PRs; the diff is enough for small `[FIX]`es.
 5. Classify the PR from its title tag: `[ADD]`, `[MIG]`, `[FIX]`, `[IMP]`, `[REF]`, `[I18N]`,
@@ -29,7 +29,7 @@ summary body as one short list. Write for the author, who is usually a volunteer
 
 **Temporary dependencies on unmerged PRs are not findings.** A PR that needs another PR not yet
 merged pulls it in temporarily, usually as a `test-requirements.txt` line pointing at
-`git+https://github.com/OCA/<repo>@refs/pull/<n>/head#subdirectory=...` (often in its own
+`git+https://github.com/<owner>/<repo>@refs/pull/<n>/head#subdirectory=...` (often in its own
 `[DO NOT MERGE]` commit) and a "Depends on" link in the PR body. This is OCA best practice and
 the author removes it before merge. Never mention it: no comment, no line in the summary or
 TL;DR, no squash or blocker for its commit, and no CI or runboat finding caused only by it.
@@ -37,7 +37,7 @@ The dependent PR's own code is out of scope too. If CI fails for another reason,
 reason as usual.
 
 In a `[MIG]` PR, sort every finding with 9.7 before writing it: only findings that concern the
-new version become comments; findings that also hold on the source version become tasks.
+new version become comments; findings that also hold on the source version become tracker issues.
 
 Automations never `APPROVE` unless `allow_approve` is true, and never `REQUEST_CHANGES` when
 `allow_request_changes` is false; `COMMENT` is always available. A review with blockers in
@@ -54,8 +54,8 @@ for the PR review, `**Status:**` for the code review), followed by the verdict (
 changes / needs discussion / blocked), one sentence on what the PR does, the recommended merge
 bump (`patch`, `minor`, `major`, `nobump`), then only what needs attention: blockers, open
 questions, risks. Do **not** list what passed; that belongs in the detailed sections below.
-For a `[MIG]` review with tracked tasks (9.7), add one line: `Source-version issues: <n>
-tracked under tasks/<source_version>/<repo>/<module>/, not part of this review.`
+For a `[MIG]` review with tracked source-version issues (9.7), add one line: `Source-version issues: <n>
+tracked as tracker issues <#a, #b, ...>, not part of this review.`
 
 **Part 2: Suggested review response.** The summary text to post as the review body, three to
 six lines, quoted verbatim so it can be copied: verdict, blockers in one line each, bump size
@@ -88,8 +88,8 @@ followed by the PR review's part 1 line(s) that still need attention, and one me
 
 In all modes, the task log opens with the TL;DR and its **Outcome** lists the comment count by
 severity and the review URL (or JSON path). The final message to the user is the TL;DR followed
-by the log path; do not repeat the inline comments there. A `[MIG]` review with tracked tasks
-ends with the fix-PR question of 9.7 step 5.
+by the log path; do not repeat the inline comments there. A `[MIG]` review with tracked
+source-version issues names them and the project board (9.7 step 5).
 
 ## 9.5 Combined runs
 
@@ -105,9 +105,8 @@ SHA. Rules:
 - The verdict of the merged review is "needs changes" when either skill found a blocker.
 - The security review runs once, after the code review. The PR review's **Security review**
   section names that report; it does not run its own.
-- In a `[MIG]` review both skills write their source-version tasks (9.7) into the same
-  `tasks/` folder; the fix-PR question is asked once, after the security review, covering the
-  tasks of both skills.
+- In a `[MIG]` review both skills create their source-version issues (9.7) in the same
+  tracker; the issue key keeps a finding both skills noticed from being created twice.
 - If the code review cannot run (blocked, or the caller asked for the PR review alone), the PR review's
   stored comments are posted by the PR review itself before the run ends, and its log says why
   the code review was skipped.
@@ -140,8 +139,13 @@ So in a `[MIG]` review every finding is sorted before it is written down.
    - Read the manifest at that commit:
      `git show <sha>:<module>/__manifest__.py` (after fetching the PR head). Its `version`
      prefix (`18.0.1.2.0` -> `18.0`) is the source version.
+   - `<SOURCE>` is the remote of `source_github` (odoo-task-core 6.1). When the caller gave
+     none and `github` is a fork (for example a company fork that takes migrations from OCA),
+     check `github`'s own source branch first and then the parent's (add its remote with the
+     `missing_remotes` command of `find-checkout --source-github <parent>`); the one that holds
+     the history commits is `<SOURCE>`. Name it in the log.
    - Confirm it: a commit with the same author, author date and subject exists on
-     `<UPSTREAM>/<source_version>` (`git log <UPSTREAM>/<source_version> --format='%an|%aI|%s'
+     `<SOURCE>/<source_version>` (`git log <SOURCE>/<source_version> --format='%an|%aI|%s'
      -- <module>`; compare dates as instants). `odoo-pr-review` 2a uses this same source branch
      to skip the copied commits.
    - Write the source version and the commit it was read from in the log's **Context**. If the
@@ -150,15 +154,15 @@ So in a `[MIG]` review every finding is sorted before it is written down.
    - When the history does not give it (no history commits because they were squashed or the
      module was copied in one commit, no readable manifest, or the manifest and the branch check
      disagree), assume the migration comes from one version below the target (`19.0` ->
-     `18.0`). Check that the module exists on `<UPSTREAM>/<that version>` and sort the findings
+     `18.0`). Check that the module exists on `<SOURCE>/<that version>` and sort the findings
      against it as usual. Write in the log's **Context** that the source version was assumed,
      and why. A squashed history is a structural finding of its own (`odoo-pr-review` 2.1).
    - Only when the module does not exist on that branch either, keep every finding in the
      review and write under **Blocked / needs human** that the findings were not sorted.
 
 2. **Sort each finding.** Look at the same code on the source branch:
-   `git show <UPSTREAM>/<source_version>:<module>/<path>`, or `git grep <pattern>
-   <UPSTREAM>/<source_version> -- <module>` when the file moved or was renamed. Then:
+   `git show <SOURCE>/<source_version>:<module>/<path>`, or `git grep <pattern>
+   <SOURCE>/<source_version> -- <module>` when the file moved or was renamed. Then:
    - **migration** (goes into the review): the code is new or changed by the pre-commit,
      `[MIG]` or adaptation commits and the defect came with that change; or the code is the
      same but only wrong on the new version (API removed or changed, an item of the migration
@@ -176,54 +180,43 @@ So in a `[MIG]` review every finding is sorted before it is written down.
    **Bug fixes the migrator included.** A `[MIG]` PR sometimes fixes a bug the module has on
    the source version, in the `[MIG]` commit or in a `[FIX]` commit of its own. Do not ask to
    remove it, do not call it a blocker, and do not mention it in the review. Treat it as a
-   **source** finding: write a task (step 4) for the bug on the source version, with the fix
-   taken from the PR (commit SHA and diff excerpt under **Suggested fix**), and offer it in the
-   fix-PR question (step 5). Once the fix is merged on the source version, the migrator can
+   **source** finding: track an issue (step 4) for the bug on the source version, with the fix
+   taken from the PR (commit SHA and diff excerpt under **Suggested fix**). Once the fix is merged on the source version, the migrator can
    port it with oca-port and the duplicate drops out. Only bug fixes get this treatment: a
    behaviour change or new feature (`[IMP]`) in a `[MIG]` PR stays a review finding.
 
    Findings of the security review keep their own track (`security/`, odoo-task-core section
-   7); they are not duplicated as tasks.
+   7); they are not duplicated as tracker issues.
 
 3. **Review.** Only migration findings become inline comments, summary lines and TL;DR
    "Needs attention" items. Source findings are not mentioned in the review body, the inline
    comments or the suggested review response, not even as a nit. The verdict is based on the
    migration findings alone.
 
-4. **Track the source findings** as one file per issue under the project root (all modes,
-   `plan` included, since these are local files like the log):
-
-   ```
-   <tasks_root>/<source_version>/<repo>/<module>/<yyyy-mm-dd>_<slug>.md
-   <tasks_root>/<source_version>/<repo>/<module>/index.md
-   ```
-
-   `tasks_root` defaults to `tasks`. Write each file from `assets/task-template.md`: problem,
+4. **Track the source findings** as one tracker issue each (odoo-task-core section 2b; all
+   modes, `plan` included). Write the body from `assets/issue-template.md`: problem,
    consequence, location on the source branch (with the commit SHA) and at the PR head,
    suggested fix and test, severity (`blocker`/`should`/`nit` as it would have been in the
-   review), commit tag and bump size, the migration PR URL, and the ready-made
-   `odoo-module-improvement` command. Add one row to `index.md` (create it with the header
-   `| date | task | severity | status | found in | fix PR |` when missing). For a bug fix the
-   migrator included, the task says so and points to the PR commit that carries the fix. Before writing,
-   read `index.md`: an issue already listed and still `open` gets no duplicate; add the new
-   migration PR to its **found in** field instead. In the review's task log, list the task
-   files under **Outcome** and the count in the TL;DR (9.3).
+   review), commit tag and bump size, the migration PR URL, and a task block that runs the fix:
 
-5. **Ask about fix PRs, after the review.** When the review is delivered and the security
-   review has run, and at least one task is `open`:
-   - interactive session: ask the user once which tasks should get a fix PR, listing every
-     open task of this run by title, severity and file (one multi-select question; split into
-     several questions when there are more tasks than one question can list). Name the mode the
-     PRs will be opened in: the review's mode, or `draft` when the review ran in `plan` mode.
-     The user's answer is the explicit request for that mode; without it, open nothing.
-   - non-interactive run: do not open PRs. List each task under **Follow-ups** with its
-     ready-made command.
+   ```text
+   skill: odoo-module-improvement
+   args: mode=draft version=<source_version> repo=<repo> github=<github> module=<module> task="<one line>" related_pr=<github>#<pr>
+   status: proposed
+   ```
 
-6. **Open the chosen fix PRs.** For each selected task run `odoo-module-improvement` as its
-   own task (its own log under `logs/<source_version>/...`, its own security review) with
-   `version=<source_version>`, `repo`, `module`, `task="<task title>"`,
-   `task_file=<path of the task file>` and `related_pr=<github>#<pr>` of the migration PR.
-   One task, one PR. The fix PR body references the migration PR so the migrator can pick the
-   fix up with oca-port once it is merged. Afterwards the task file and `index.md` row get
-   status `pr-opened` and the fix PR URL; tasks the user declined stay `open`. The review's log
-   lists the fix PRs under **Actions**.
+   ```bash
+   AUTOMATION tracker-create --title "[<source_version>] <module>: <summary>" --body-file issue.md --key <repo>/<module>/<source_version>/<slug>
+   ```
+
+   For a bug fix the migrator included, the issue says so and points to the PR commit that
+   carries the fix. `created: false` means the issue is already tracked: add the new migration
+   PR to it with `tracker-comment` instead of a duplicate. In the review's task log, list the
+   issues under **Outcome** and the count in the TL;DR (9.3). Without a tracker in the
+   configuration, list each finding with its task block arguments under **Follow-ups**.
+
+5. **No fix PRs in the review run.** The issues start in **New** and wait for a human, who
+   queues the ones worth fixing; the `odoo-orchestrator` then runs `odoo-module-improvement`
+   for each, one at a time, as its own task with its own log and security review. The fix PR
+   body references the migration PR so the migrator can pick the fix up with oca-port once it
+   is merged. The final message of the review names the new issues and the project board.

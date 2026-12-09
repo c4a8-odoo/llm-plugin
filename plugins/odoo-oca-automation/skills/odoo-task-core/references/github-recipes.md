@@ -1,7 +1,8 @@
 # GitHub recipes per mode
 
 All commands use the authenticated `gh` CLI. `OWNER/REPO` is the `github` argument (default
-`OCA/<repo>`, for example `OCA/project`), `N` the PR or issue number. Every command that changes
+`OCA/<repo>`, for example `OCA/project`; a company fork or own repository works the same way),
+`N` the PR or issue number. Every command that changes
 something on GitHub belongs in the task log with the resulting URL.
 
 ## Read-only (allowed in every mode)
@@ -18,6 +19,8 @@ gh api user --jq .login                              # who am I
 # find related work
 gh pr list --repo OWNER/REPO --state all --search "[MIG] MODULE in:title" --json number,title,state,url,headRefName
 gh issue list --repo OWNER/REPO --search "Migration to version 19.0 in:title" --json number,title,url
+# when github is a fork: the same searches in its parent (and in source_github) are read-only context
+gh api repos/OWNER/REPO --jq .parent.full_name
 gh issue view N --repo OWNER/REPO --json title,body,comments
 
 # fetch a PR head into the local checkout without touching upstream
@@ -26,42 +29,47 @@ git -C CHECKOUT fetch UPSTREAM pull/N/head:pr-N
 
 ## Local checkout and fork (draft and full)
 
-`CHECKOUT`, `UPSTREAM` and `FORK_REMOTE` come from `find-checkout` (odoo-task-core section 6).
-Reuse the checkout already in the workspace and its remote names; clone only when none exists.
+`CHECKOUT`, `UPSTREAM`, `SOURCE` and `FORK_REMOTE` come from `find-checkout` (odoo-task-core
+section 6). Reuse the checkout already in the workspace (a submodule counts) and its remote
+names; clone only when none exists. `WORK` is `work_root` (default `work`).
 
 ```bash
-python .claude/skills/odoo-task-core/scripts/automation.py find-checkout --github OWNER/REPO --fork-owner FORK_OWNER
+AUTOMATION find-checkout --github OWNER/REPO [--source-github SRC_OWNER/SRC_REPO] [--fork FORK_OWNER/FORK_REPO | --fork-owner FORK_OWNER]
+# run every "command" of checkout.missing_remotes first (adds UPSTREAM, SOURCE or FORK_REMOTE)
 
-# action "use": existing clean checkout, work in it
+# action "use": existing clean checkout (possibly a submodule on a detached HEAD), work in it
 git -C CHECKOUT fetch UPSTREAM 19.0
 git -C CHECKOUT checkout -b 19.0-mig-MODULE UPSTREAM/19.0
 
 # action "worktree": existing checkout has uncommitted files; leave it alone and branch off in a worktree
 git -C CHECKOUT fetch UPSTREAM 19.0
-git -C CHECKOUT worktree add CHECKOUT/../REPO-19.0-mig-MODULE -b 19.0-mig-MODULE UPSTREAM/19.0
+git -C CHECKOUT worktree add WORK/REPO-19.0-mig-MODULE -b 19.0-mig-MODULE UPSTREAM/19.0
 #   from here CHECKOUT means the new worktree folder; it shares the remotes of the original repo
 
 # action "clone": no checkout of OWNER/REPO in the workspace
-gh repo clone OWNER/REPO work/REPO -- --branch 19.0           # CHECKOUT=work/REPO, UPSTREAM=origin
-git -C work/REPO checkout -b 19.0-mig-MODULE origin/19.0
+gh repo clone OWNER/REPO WORK/REPO -- --branch 19.0           # CHECKOUT=WORK/REPO, UPSTREAM=origin
+git -C WORK/REPO checkout -b 19.0-mig-MODULE origin/19.0
 
-# fork remote: only when fork_remote was null
+# fork remote: only when fork_remote was null and fork is not OWNER/REPO itself
 gh repo fork OWNER/REPO --clone=false                       # once; no-op if the fork exists
-git -C CHECKOUT remote add fork https://github.com/FORK_OWNER/REPO.git   # FORK_REMOTE=fork
+git -C CHECKOUT remote add fork https://github.com/FORK_OWNER/FORK_REPO.git   # FORK_REMOTE=fork
 # ... work, pre-commit, commit ...
 git -C CHECKOUT push -u FORK_REMOTE 19.0-mig-MODULE
 ```
 
-Never stash, reset, commit or switch branches in a checkout that has uncommitted files you did
-not create in this run.
+`HEAD_REF` below is `FORK_OWNER:BRANCH` when pushing to a fork, and plain `BRANCH` when
+`fork` = `github` (the branch lives in OWNER/REPO itself).
 
-Never push to a version branch of `UPSTREAM` and never force-push a branch you did not create in this run.
+Never stash, reset, commit or switch branches in a checkout that has uncommitted files you did
+not create in this run. In a submodule, never commit or update the superproject's pointer.
+
+Never push to a version branch of `UPSTREAM` or `SOURCE` and never force-push a branch you did not create in this run.
 
 ## Pull requests
 
 ```bash
 # draft mode
-gh pr create --repo OWNER/REPO --base 19.0 --head FORK_OWNER:19.0-mig-MODULE \
+gh pr create --repo OWNER/REPO --base 19.0 --head HEAD_REF \
   --title "[19.0][MIG] MODULE: Migration to 19.0" --body-file pr-body.md --draft
 #   the body of a draft PR names people as plain text only ("To notify when ready: login1, login2"),
 #   never "@login1": GitHub sends notifications for mentions in drafts too

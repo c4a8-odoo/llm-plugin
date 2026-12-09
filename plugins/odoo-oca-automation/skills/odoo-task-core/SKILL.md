@@ -1,6 +1,6 @@
 ---
 name: odoo-task-core
-description: Shared contract for every Odoo/OCA automation skill (odoo-pr-review, odoo-code-review, odoo-module-migration, odoo-commit-porting, odoo-module-improvement, odoo-security-review). Defines the run modes plan/draft/full, the explicit task inputs every caller must supply (no configuration file), the task log layout logs/<odoo_version>/<repo>/<module>/<pr>/, argument parsing, OCA commit and PR conventions, the shared frame for pull request reviews (gathering, TL;DR, delivery per mode, combined structural + functional runs), and the mandatory closing security review. Read this FIRST whenever any odoo-* skill runs, whenever the user mentions automation modes, task logs, task arguments, OCA conventions, or asks how an Odoo automation should behave.
+description: Shared contract for every Odoo/OCA automation skill (odoo-pr-review, odoo-code-review, odoo-module-migration, odoo-commit-porting, odoo-module-improvement, odoo-security-review). Defines the run modes plan/draft/full, the explicit task inputs, the optional project configuration .odoo-automation.yml (created by odoo-config: scope, defaults, version aliases, workspace test setup) and how it combines with explicit arguments, how to work in a plain repository or in a workspace that holds Odoo, enterprise and addons repositories as submodules (existing checkouts, renamed company forks, the workspace's own odoo-bin, config and test conventions), the task log layout logs/<odoo_version>/<repo>/<module>/<pr>/, argument parsing, OCA commit and PR conventions, the shared frame for pull request reviews (gathering, TL;DR, delivery per mode, combined structural + functional runs), and the mandatory closing security review. Read this FIRST whenever any odoo-* skill runs, whenever the user mentions automation modes, task logs, task arguments, OCA conventions, or asks how an Odoo automation should behave.
 ---
 
 # Odoo task core
@@ -11,7 +11,8 @@ only what is specific to them. If you are running a task skill, do the steps bel
 
 ## 1. Lifecycle of a task
 
-1. Parse the arguments (section 2) and resolve the mode (section 3).
+1. Parse the arguments (section 2), complete them from the project configuration and check the
+   scope (section 2a), and resolve the mode (section 3).
 2. Check the inputs (section 4). A missing required input means: ask once, or stop as `blocked`.
 3. Initialise the task log (section 5) before doing any real work, so a crash still leaves a trace.
 4. Do the work the task skill describes, respecting the mode.
@@ -21,8 +22,9 @@ only what is specific to them. If you are running a task skill, do the steps bel
 ## 2. Arguments
 
 Skills receive `key=value` tokens, in any order. Unknown keys are kept and shown in the log.
-There is no configuration file: everything a task needs comes from these arguments, given
-explicitly by the caller (the user or the automation that starts the run).
+Everything a task needs comes from these arguments, given by the caller (the user or the
+automation that starts the run), and, for what the caller leaves out, from the optional project
+configuration (section 2a).
 
 Task inputs:
 
@@ -30,34 +32,44 @@ Task inputs:
 |---|---|---|
 | `mode` | `plan`, `draft` or `full` | `mode=draft` |
 | `version` | Odoo version the change lands on (target branch) | `version=19.0` |
-| `repo` | repo name | `repo=partner-contact` |
-| `github` | upstream `owner/repo` slug; default `OCA/<repo>` | `github=OCA/partner-contact` |
+| `repo` | repo name, used in log paths; for a fork with another name, the original name | `repo=partner-contact` |
+| `github` | `owner/repo` slug of the repository the PR lives in (target of new PRs, home of reviewed PRs); default `OCA/<repo>`. May be a company fork or an own repository | `github=OCA/partner-contact`, `github=acme/module-oca-partner-contact` |
+| `source_github` | for migration/porting: `owner/repo` whose `source_version` history is brought over; default `github` | `source_github=OCA/partner-contact` |
 | `module` | technical module name; comma-separated for several | `module=partner_firstname` |
 | `pr` | PR number in the upstream repo, if one exists | `pr=1234` |
 | `source_version` | for migration/porting: where the code comes from | `source_version=18.0` |
 | `commits` | comma-separated SHAs or `pr:<n>` for porting | `commits=pr:1180` |
 | `issue` | GitHub issue number driving an improvement | `issue=99` |
 | `task` | free text describing the improvement | `task="add tests for stage default"` |
-| `task_file` | for an improvement: a tracked task file (section 9, `tasks/`) the change implements | `task_file=tasks/18.0/partner-contact/partner_firstname/2026-12-03_name-order-ignored.md` |
+| `tracker_issue` | the tracker issue the run works on, `owner/repo#n` (section 2b); set by the orchestrator | `tracker_issue=acme/odoo-automation#17` |
 | `related_pr` | a PR the change was found in; the new PR references it | `related_pr=OCA/partner-contact#1234` |
-| `workdir` | local checkout to prefer; an existing checkout of `github` in the workspace is reused first (section 6); a new clone goes here, default `work/<repo>` | `workdir=D:/src/project` |
+| `workdir` | local checkout to prefer; an existing checkout of `github` in the workspace (submodules included) is reused first (section 6); a new clone goes here, default `<work_root>/<repo>` | `workdir=D:/src/project` |
+| `migration_issue` | for a migration: the issue that tracks it, `owner/repo#n`; default the "Migration to version X" issue of `github`, if one exists | `migration_issue=acme/prod#42` |
 
 Policy inputs (optional; the default is the safe choice, so the caller only names them to loosen
 or tighten a run):
 
 | key | meaning | default |
 |---|---|---|
-| `fork_owner` | GitHub owner of the fork to push to | the authenticated `gh` user |
+| `fork` | `owner/repo` the branches are pushed to. Equal to `github` means "push branches to `github` itself" (own repositories, company forks where PRs are opened inside the fork) | the fork of `github` owned by `fork_owner` |
+| `fork_owner` | GitHub owner of the fork to push to, when `fork` is not given; the fork may have another name than `github` (`acme/module-oca-crm` for `OCA/crm`) | the authenticated `gh` user |
+| `odoo_config` | Odoo config file to run tests with (section 6.3) | the one `find-odoo` reports for the target version |
 | `allow_approve` | `full` mode may submit `APPROVE` reviews | `false` |
 | `allow_request_changes` | `full` mode may submit `REQUEST_CHANGES` reviews | `false` |
 | `block_full_on_severity` | introduced security finding at or above this level downgrades `full` to draft | `high` |
 | `security_min_severity` | lowest severity recorded under `security/` | `medium` |
 | `log_root` | root folder of the task logs | `logs` |
 | `security_root` | root folder of recorded security findings | `security` |
-| `tasks_root` | root folder of tracked tasks: issues a migration review found that also affect the source version | `tasks` |
+| `work_root` | root folder for clones and worktrees the run creates | `work` |
 
-Nothing is inferred: there is no fallback to environment variables, a config file or a "current"
-Odoo version. `version` and `source_version` are always given by the caller. One exception:
+The roots are relative to the current directory. When they fall inside a git checkout (for
+example a workspace repository that holds the Odoo sources as submodules), `log-init` adds them
+to that checkout's `.git/info/exclude` so they never show up in its `git status`; nothing is
+committed and no `.gitignore` is edited.
+
+Nothing else is inferred: there is no fallback to environment variables or a "current" Odoo
+version outside the project configuration. `version` and `source_version` are always given by
+the caller, as a version or as an alias the configuration defines (section 2a). One exception:
 a `[MIG]` PR review reads the source version from the PR's own commit history, where oca-port
 recorded it, and assumes one version below the target when the history does not tell
 (`references/pr-review-frame.md` 9.7 step 1).
@@ -66,6 +78,85 @@ For `pr`-driven tasks (`pr-review`, `code-review`) `module` may be left out; it 
 of modules the PR touches, all of them reviewed. When `module` is given, only those modules are
 reviewed; other modules the PR touches are mentioned in the log but not reviewed. Section 9
 describes the frame both review skills share.
+
+## 2a. Project configuration
+
+A working repository can carry a project configuration, `.odoo-automation.yml` (or `.yaml`), at
+its root; the `odoo-config` skill creates and updates it, and its format is documented in
+`odoo-config/assets/odoo-automation.template.yml`. It is optional: without it everything works
+from the arguments and the defaults above.
+
+At the start of every task, after parsing the arguments:
+
+```bash
+AUTOMATION config-show --repo <repo> [--github <github>] --module <module> --task <task> --version <version>
+```
+
+It finds the file from the current folder upwards (`config` is null when there is none) and
+prints `effective` (the defaults merged with the repo's scope entry), `workspace`, the resolved
+`version`, `in_scope` with a `reason`, and `errors`/`warnings`.
+
+- **Precedence**: explicit argument > scope entry > `defaults` > built-in default. Fill every
+  input the caller left out from `effective` (`github`, `source_github`, `fork`, `fork_owner`,
+  `migration_issue`, `mode`, roots, thresholds, `allow_*`), and record in the log's `arguments`
+  field which values came from the configuration (`fork=acme/module-oca-crm (config)`).
+- **Version aliases**: `version`, `source_version` and a scope entry's `odoo_version` may be
+  `current`, `next` or `previous` (or any other name under `versions`); `config-show` resolves
+  them. A run with an alias but no configuration is a missing input (section 4).
+- **Scope**: when the file has a `scope` key, a task may only touch the repositories, modules,
+  versions and task types listed there. `in_scope: false` means: non-interactive run, finish
+  with a log of status `skipped` and the `reason`; interactive session, ask once whether to run
+  anyway for this one request (the answer does not change the file). For PR reviews without
+  `module`, review only the touched modules that are in scope and list the others in the log.
+  Without a `scope` key there is no restriction.
+- **Workspace**: `workspace.odoo_bin`, `odoo_config`, `test_database` and `test_args` are the
+  test setup of section 6.3; `commit_rules` and `pr_template` are the repository's own rules
+  (section 6.4); read `notes` before starting.
+- **Policies**: `merge_bot: false` means the repositories have no OCA merge bot
+  (`references/oca-conventions.md`, "Repositories without the merge bot"); `runboat_check:
+  false` means no runboat preview is expected, so its absence is not a finding.
+- A file with `errors` is not used: say so in the log and continue with the arguments alone,
+  or stop as `blocked` when a required input would have come from it.
+
+## 2b. Tracker: issues and the project board
+
+The configuration's `tracker` section names a GitHub repository whose issues hold the work that
+is not done in the current run, staged on a GitHub project (`odoo-config` sets both up):
+
+```yaml
+tracker:
+  github: acme/odoo-automation     # repository of the issues; private or internal
+  project: 7                       # project number (owner: project_owner, default the repo owner)
+```
+
+Stages of the project's Status field: **New**, **AI Queue**, **AI Working**, **Human Review**,
+**Done**. Humans review every new issue and every AI result; the `odoo-orchestrator` skill runs
+the AI Queue one issue at a time. Its skill describes the full flow.
+
+Task skills use the tracker in two ways:
+
+- **Creating issues.** Work a task finds but must not do in the same run (source-version issues
+  of a migration review, ports to other versions, improvements out of the task's scope) becomes
+  one issue per item, written from `assets/issue-template.md`, with a task block that a later
+  run can execute and a stable key against duplicates:
+
+  ```bash
+  AUTOMATION tracker-create --title "<module>: <summary>" --body-file issue.md --key <repo>/<module>/<version>/<slug>
+  ```
+
+  Every issue starts in **New**; `created: false` means an open issue with that key exists
+  already: comment on it (`tracker-comment`) with the new occurrence instead. Creating tracker
+  issues is allowed in every mode, `plan` included: the tracker is the team's own queue, not a
+  public repository. List the issues under **Outcome** in the log. Without a `tracker` in the
+  configuration, list the items with their ready-made arguments under **Follow-ups** instead.
+- **Running from an issue.** When the orchestrator starts a task it passes
+  `tracker_issue=<owner/repo#n>`. Read the issue first: it is the specification, and its
+  comments since the last run report are the human's instructions. The orchestrator reports
+  the result on the issue; the task skill itself does not move it.
+
+Security findings go to the tracker only when its repository is private or internal, as issues
+labelled `tracker.security_label` (default `security`), created by `odoo-security-review` with
+`tracker-create --security`, which refuses a public repository (section 7).
 
 ## 3. Modes
 
@@ -116,14 +207,18 @@ logs/<odoo_version>/<repo>/<module>/<pr>/<yyyy-mm-dd>_<HHMM>_<task>.md
 `pr-<number>` with the `log-move` helper and mention the move in the log. Plans that never produce a
 branch use `no-pr`.
 
-Create the file with the helper so the layout stays uniform:
+Create the file with the helper so the layout stays uniform. `AUTOMATION` below and in every
+skill means `python <odoo-task-core folder>/scripts/automation.py`; installed as a plugin that is
+`python "${CLAUDE_PLUGIN_ROOT}/skills/odoo-task-core/scripts/automation.py"`, otherwise the
+folder this file is in (`.claude/skills/odoo-task-core`, `.github/skills/odoo-task-core`, ...).
+Use `python3` where `python` is not Python 3.
 
 ```bash
-python .claude/skills/odoo-task-core/scripts/automation.py log-init --version 19.0 --repo partner-contact --github OCA/partner-contact --module partner_firstname --pr pr-1234 --task code-review --mode draft --title "Review of OCA/partner-contact#1234" --arguments "mode=draft version=19.0 repo=partner-contact pr=1234"
+AUTOMATION log-init --version 19.0 --repo partner-contact --github OCA/partner-contact --module partner_firstname --pr pr-1234 --task code-review --mode draft --title "Review of OCA/partner-contact#1234" --arguments "mode=draft version=19.0 repo=partner-contact pr=1234"
 ```
 
-It prints the path. Pass `--log-root <log_root>` before the command when the caller set
-`log_root`. Fill in the template sections (see `assets/log-template.md`) as you go:
+It prints the path. Pass `--log-root`, `--security-root` and `--work-root`
+before the command when the caller set those roots. Fill in the template sections (see `assets/log-template.md`) as you go:
 **Context**, **Actions**, **Outcome**, **Security review**, **Blocked / needs human**, **Follow-ups**.
 Close it with `log-finish --path <path> --status <status>`. Status values: `planned`, `drafted`,
 `completed`, `skipped`, `blocked`, `failed`.
@@ -135,44 +230,127 @@ unpushed commits).
 
 ## 6. Working with repositories and GitHub
 
-- **Reuse an existing checkout before cloning.** Before any clone, look for a checkout of
-  `<github>` already present in the workspace:
+The skills run in two kinds of workspace, and the steps below are the same for both:
 
-  ```bash
-  python .claude/skills/odoo-task-core/scripts/automation.py find-checkout --github <github> [--path <workdir>] [--fork-owner <fork_owner>]
-  ```
+- **a single repository**: the current folder is a clone of `github` (or of a fork), or nothing
+  is checked out yet;
+- **a workspace repository**: the current folder holds the Odoo server, enterprise and addons
+  repositories side by side, often as nested git submodules (for example `odoo/`,
+  `enterprise/` and an addons superproject with `modules/oca/<repo>` and own module repos),
+  together with an Odoo config, editor launch files and project scripts. Use what is there:
+  its checkouts, remotes, `odoo-bin`, config and conventions. Do not copy fixed paths, remote
+  names, database names or organisation names from one workspace into another: read them from
+  the helper output and the workspace's own files.
 
-  It searches the current directory (and the `workdir` path, if given) for git checkouts and
-  worktrees whose remote points to `<github>`. It prints JSON with the `action` to take, the
-  chosen `checkout` (`path`, `upstream_remote`, `fork_remote`, `branch`, `dirty`) and the list of
-  all matches:
-  - `use`: a clean checkout exists. Work in that folder; do not clone into a new folder.
-    Use its existing remote names (`upstream_remote` is often `upstream` or `oca`, not always
-    `origin`; reuse `fork_remote` when it is set) instead of adding new remotes. Record the
-    branch it was on in the log.
-  - `worktree`: the checkout has uncommitted or untracked files, or a merge, rebase or
-    cherry-pick in progress. Never stash, commit, reset or switch branches in it. Add a worktree
-    from that repo instead. A worktree shares the repo's remotes, so it uses the same
-    `upstream_remote`:
-    `git -C <checkout.path> fetch <upstream_remote> <version>` then
-    `git -C <checkout.path> worktree add <checkout.path>/../<repo>-<branch> -b <branch> <upstream_remote>/<version>`.
-  - `clone`: nothing found. Clone into `workdir` (default `work/<repo>/`, git-ignored) with
-    `gh repo clone <github> work/<repo> -- --branch <version>`. The upstream remote is then `origin`.
+### 6.1 Remotes and their roles
 
-  The same applies when a second branch or version of the same repo is needed during a run: add
-  a worktree from the checkout already in use with its upstream remote, never a second clone.
-  In `plan` mode do not switch branches or add worktrees: read the target version with
-  `git show <upstream_remote>/<version>:<path>` or `git grep <pattern> <upstream_remote>/<version>`.
-  Record the checkout path, the action taken and the remote names in the log's **Context**.
-  Later recipes write `UPSTREAM` for the upstream remote, `FORK_REMOTE` for the fork remote
-  and `CHECKOUT` for the folder you work in.
-- Push only to the fork of `fork_owner`. If the caller gave none, use the authenticated
-  `gh` user's fork (create it with `gh repo fork --clone=false` if needed). Never push to the
-  upstream version branches.
+Three repositories can be involved, each reached through a remote of the checkout:
+
+| placeholder | repository | used for |
+|---|---|---|
+| `UPSTREAM` | `github` | base branch of new branches, fetching PR heads, `gh --repo` |
+| `SOURCE` | `source_github` (default `github`, then `SOURCE` = `UPSTREAM`) | `source_version` history for oca-port |
+| `FORK_REMOTE` | `fork` | pushing branches (equal to `UPSTREAM` when `fork` = `github`) |
+
+`CHECKOUT` is the folder you work in. In a plain OCA contribution all three are OCA or your
+fork; in a company fork, `github` may be `acme/module-oca-crm` with `source_github=OCA/crm`
+(or the fork's own older branch), and `fork=acme/module-oca-crm` pushes into the fork itself.
+
+### 6.2 Find the checkout
+
+Reuse an existing checkout before cloning:
+
+```bash
+AUTOMATION find-checkout --github <github> [--source-github <source_github>] [--fork <fork> | --fork-owner <fork_owner>] [--path <workdir>]
+```
+
+It searches the current folder, the `workdir` path and every superproject above the current
+checkout, descends into every initialised submodule (at any depth), and matches checkouts with a
+remote pointing to `<github>` or to a repository of its GitHub fork network, even under another
+name (`acme/module-oca-crm` for `OCA/crm`; confirmed with the GitHub API, or listed in
+`unverified_remotes` when `gh` is unavailable: check those by hand). It prints JSON with the
+`action`, the chosen `checkout` and the list of all matches. Each checkout has `path`,
+`remotes`, `target_remote` (`UPSTREAM`), `source_remote` (`SOURCE`), `fork_remote`
+(`FORK_REMOTE`), `missing_remotes`, `branch`, `head`, `detached`, `superproject`, `dirty`.
+
+- `missing_remotes`: a role whose repository has no remote yet. Add it with the printed
+  `git remote add` command (the one configuration change allowed in every mode, plan included,
+  because read-only steps need to fetch from it). Use the existing remote names otherwise;
+  `UPSTREAM` is often `upstream`, `oca` or `origin` and not always the same in two checkouts.
+- `use`: a clean checkout exists. Work in that folder; do not clone. Record the branch (or
+  the detached `head`) it was on in the log.
+- `worktree`: only checkouts with uncommitted or untracked files, or a merge, rebase or
+  cherry-pick in progress, exist. Never stash, commit, reset or switch branches in it. Add a
+  worktree under `<work_root>`, which shares the checkout's remotes:
+  `git -C <checkout.path> fetch <UPSTREAM> <version>` then
+  `git -C <checkout.path> worktree add <work_root>/<repo>-<branch> -b <branch> <UPSTREAM>/<version>`.
+- `clone`: nothing found. `gh repo clone <github> <work_root>/<repo> -- --branch <version>`;
+  `UPSTREAM` is then `origin`; add `SOURCE` and `FORK_REMOTE` when they differ from it.
+
+**Submodules.** A checkout with a `superproject` is a submodule, usually on a detached `head`.
+Working in it (action `use`) is intended: the workspace's Odoo config typically has it on the
+addons path, so tests see your branch. Record the `head` or branch it was on; never stage or
+commit the submodule pointer in the superproject, and never run `git submodule update` in the
+superproject (it resets the submodule). In **Follow-ups**, say which branch the submodule is
+on now and how to go back (`git -C <path> checkout <head or branch>`).
+
+The same applies when a second branch or version of the same repo is needed during a run: add a
+worktree from the checkout already in use, never a second clone. In `plan` mode do not switch
+branches or add worktrees: read the target version with `git show <UPSTREAM>/<version>:<path>` or
+`git grep <pattern> <UPSTREAM>/<version>`. Record the checkout path, the action taken and the
+remote names and roles in the log's **Context**.
+
+### 6.3 Running Odoo and tests
+
+When the project configuration has `workspace` settings (section 2a), they come first:
+`odoo_bin`, `odoo_config`, `test_database` and `test_args` replace the values below. Otherwise
+prefer the workspace's own way of running Odoo over any generic command:
+
+```bash
+AUTOMATION find-odoo --module-dir <CHECKOUT>/<module>
+```
+
+It reports Odoo server checkouts or installs (`odoo-bin` with its version), Odoo config files
+with their `addons_path` (and `covers_module_dir`: whether the module's folder is on it), and the
+project files that describe how this workspace runs Odoo (editor launch/task/settings files,
+compose files, Makefile, README, agent instructions). Read those project files first: they hold
+the database host and user, the test database naming, debug or pytest settings and wrapper
+scripts that the skills must follow. Then:
+
+1. Use an `odoo-bin` whose version equals the version under test, with `odoo_config` or the
+   config `find-odoo` reports. When `covers_module_dir` is false (a fresh clone or a worktree),
+   pass `--addons-path` with the folder of `CHECKOUT` first and the config's paths after it,
+   so your copy of the module shadows any other copy.
+2. Run the module's tests on a database that is created for the test and named after the
+   module, following the workspace's naming when it has one:
+   `python <odoo-bin> -c <config> -d <test db> -i <module> --test-enable --stop-after-init --test-tags /<module>`
+   plus the database options the project files use. Never run tests against a database the
+   workspace uses for anything else, and never drop a database you did not create in this run.
+3. If the `odoo-development` plugin's test skills are installed, they may run the tests
+   instead (`odoo-tests-run-local` inside an Odoo container, `odoo-tests-run-docker`).
+4. No runnable Odoo of the right version: say so in the log and the PR body ("tests not run
+   locally; relying on CI") and do the static checks the task skill lists.
+
+### 6.4 Pushing, branches and messages
+
+- Push only to `fork`. Without `fork`: the fork of `github` owned by `fork_owner` (or the
+  authenticated `gh` user), found by `find-checkout` whatever its name, or created with
+  `gh repo fork <github> --clone=false`. With `fork` = `github`, branches are pushed to
+  `github` itself and the PR head is `<branch>` instead of `<owner>:<branch>`. Never push to a
+  version branch of `UPSTREAM` or `SOURCE`, and never to a protected branch.
 - Branch names: `<version>-<type>-<module>[-<topic>]`, for example `20.0-mig-partner_firstname`,
   `19.0-fix-partner_firstname-company_conversion`, `19.0-port-partner_firstname-pr1180`.
+  Before creating one, check that it does not exist on `FORK_REMOTE` or locally.
 - Commit messages and PR titles follow OCA conventions; see `references/oca-conventions.md`.
-  Commits produced with AI help carry an `Assisted-by:` trailer, never `Co-Authored-By:`.
+  When the repository documents its own commit message rules (for example in
+  `.github/*commit-message*`, `CONTRIBUTING`, `CLAUDE.md` or `AGENTS.md`), those win where they
+  differ; `workspace.commit_rules` and `workspace.pr_template` of the project configuration name
+  them when set. Commits produced with AI help carry an `Assisted-by:` trailer, never
+  `Co-Authored-By:`.
+- **Public actions stay in `github`.** Comments, claims on issues, reviews and PRs are made in
+  `github` (and in `migration_issue`, when given). When `source_github` or the parent of a fork
+  differs from `github`, read it (existing PRs, migration issues, CI) but never comment, review
+  or open anything there unless the caller passed it as `github`.
 - Read `references/github-recipes.md` for the exact `gh` commands that create draft PRs, pending
   reviews, submitted reviews and comments. Draft mode uses the pending/draft variants only.
 - **No `@` mentions in draft PRs.** Whenever you open a draft PR (draft mode, or full mode
@@ -190,8 +368,9 @@ unpushed commits).
 Every task ends with the `odoo-security-review` skill on the module as it exists after your
 changes (or, for a PR review, the PR head). It writes `<timestamp>_security-review.md` next to
 the task log and records medium-or-higher findings under
-`security/<odoo_version>/<repo>/<module>/`. The security review is local only: never post it,
-quote it in PR bodies or review comments, or push it. In the task log, the **Security review**
+`security/<odoo_version>/<repo>/<module>/`; with a private or internal tracker repository it
+also files them there as issues labelled `security` (section 2b). Beyond that the security review
+is local: never post it, quote it in PR bodies or review comments, or push it. In the task log, the **Security review**
 section holds only the counts per severity and the file name.
 
 One PR head gets one security review: when `odoo-pr-review` and `odoo-code-review` run on the
@@ -207,11 +386,14 @@ logs name the same report file.
   writing code.
 - `references/github-recipes.md`: gh/API commands per mode.
 - `assets/log-template.md`: the log skeleton the helper fills.
-- `assets/task-template.md`: the skeleton of a tracked task under `tasks/` (section 9.7 of the
-  review frame).
-- `scripts/automation.py`: `log-init`, `log-finish`, `log-move`, `finding`. Needs Python 3
-  (standard library only) and reads no configuration; roots and thresholds come from its flags
-  (`--log-root`, `--security-root`, `finding --min-severity`). `automation.ps1` is a
+- `assets/issue-template.md`: the body of a tracker issue with its task block (section 2b).
+- `scripts/automation.py` (`AUTOMATION`, section 5): `log-init`, `log-finish`, `log-move`,
+  `finding`, `find-checkout`, `find-odoo`, `exclude`, the `tracker-*` commands and
+  `orchestrator-lock` (section 2b). Needs Python 3 and git (standard library
+  only; `gh` optional, for fork detection), plus `config-show` and `scan-workspace` for the
+  project configuration (section 2a); roots and thresholds come
+  from its flags (`--log-root`, `--security-root`, `--work-root`,
+  `finding --min-severity`). `automation.ps1` is a
   thin wrapper with the same arguments for PowerShell users (run with
   `powershell -NoProfile -ExecutionPolicy Bypass -File ...` if script execution is disabled). If
   Python is missing, perform the same steps by hand, matching the layouts described here exactly.
@@ -235,9 +417,9 @@ other skill (**Follow-ups** when standalone, nothing when the other skill runs i
 session).
 
 In a `[MIG]` review, only findings that concern the new version go into the review. A finding
-that exists the same way on the source version is not commented on: it is tracked as a task
-under `tasks/` and, after the review, the user is asked whether to open a fix PR on the source
-version for each task, referencing the migration PR (`references/pr-review-frame.md` 9.7).
+that exists the same way on the source version is not commented on: it becomes a tracker issue
+in New (section 2b) for a fix on the source version that references the migration PR
+(`references/pr-review-frame.md` 9.7).
 
 Full procedure, shared rules for gathering, the TL;DR format every review output starts with,
 delivery per mode, combined runs, migration reviews and the security hand-off:

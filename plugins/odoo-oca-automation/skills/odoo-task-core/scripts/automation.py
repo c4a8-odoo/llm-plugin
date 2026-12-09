@@ -1,23 +1,65 @@
 #!/usr/bin/env python3
-"""Helper for the Odoo/OCA automation skills: task logs, security findings, checkout lookup.
+"""Helper for the Odoo/OCA automation skills: task logs, security findings, workspace lookup.
 
-Standard library only; no configuration file. Everything comes from the arguments, which the
-calling skill takes from the caller (see odoo-task-core, section 2).
+Standard library only. Task inputs come from the arguments, which the calling skill takes from
+the caller and, for what the caller leaves out, from the optional project configuration
+`.odoo-automation.yml` (see odoo-task-core, section 2; created by the odoo-config skill). Works in a plain clone of
+one repository as well as in a workspace that holds many repositories as git submodules (for
+example a dev volume with odoo/, enterprise/ and an addons superproject).
 
   log-init    --version V --repo R --module M --pr P --task T --mode MODE [--github OWNER/REPO] [--title ..] [--arguments ..]
+              also keeps the log, security, tasks and work roots out of `git status` of the
+              repository that contains them (see `exclude`)
   log-finish  --path FILE --status STATUS
   log-move    --version V --repo R --module M --from-pr A --to-pr B
   finding     --version V --repo R --module M --pr P --severity S --title .. (--body .. | --body-file FILE)
               [--location ..] [--cwe ..] [--min-severity medium]
-  find-checkout --github OWNER/REPO [--root DIR] [--path DIR] [--fork-owner LOGIN] [--depth 3]
-              prints JSON: the existing checkouts of OWNER/REPO in the workspace, and the
-              action to take: "use" (a clean checkout), "worktree" (only dirty ones exist)
-              or "clone" (none exists)
+  find-checkout --github OWNER/REPO [--source-github OWNER/REPO] [--fork OWNER/REPO | --fork-owner LOGIN]
+              [--root DIR] [--path DIR] [--depth 4] [--no-gh]
+              prints JSON: the existing checkouts of OWNER/REPO in the workspace (submodules
+              included, and checkouts whose remotes point to a fork of OWNER/REPO under another
+              name), the remote names to use, the remotes still to add, and the action to take:
+              "use" (a clean checkout), "worktree" (only dirty ones exist) or "clone" (none)
+  find-odoo   [--root DIR] [--depth 3] [--module-dir DIR]
+              prints JSON: Odoo server checkouts or installs (odoo-bin and its version), Odoo
+              config files with their addons_path, whether DIR is on that addons_path, and the
+              project files that describe how this workspace runs Odoo and its tests
+  exclude     --path DIR
+              adds DIR to .git/info/exclude of the repository that contains it, unless git
+              already ignores it; local only, nothing is committed
+  config-show [--config FILE] [--repo R | --github OWNER/REPO] [--module M[,M]] [--task T] [--version V|current|next|..] [--check]
+              prints JSON: the configuration file found (from the current folder upwards), the
+              settings that apply to that repo (defaults merged with its scope entry), the
+              workspace settings, the resolved version alias, and whether the run is in scope;
+              --check exits 1 when the file has errors
+  scan-workspace [--root DIR] [--modules] [--no-gh]
+              prints JSON: every git checkout of the workspace (submodules included) with its
+              remotes, the repositories they fork, module count (names with --modules), and
+              where a new configuration file would go
+
+Tracker commands (GitHub issues in tracker.github, staged on the project tracker.project; need gh
+with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] [--owner LOGIN]
+[--project N]. Stages: new, ai_queue, ai_working, human_review, done.
+  tracker-check   repo, linked projects, configured project, Status options, missing stages, scope
+  tracker-setup   [--create-title T] [--link] [--stages] [--view NAME]: create/link the project,
+                  add the stage options to its Status field, add a board view
+  tracker-list    [--stage S ...]: items in board order
+  tracker-issue   --issue N: body, parsed task block, key, runs so far, human feedback since the last run, stage
+  tracker-create  --title T (--body .. | --body-file F) [--key K] [--stage new] [--label L ...]
+                  [--security] [--require-private]: one issue per key; --security labels it with
+                  tracker.security_label and refuses a public tracker
+  tracker-move    --issue N --stage S (done closes the issue, leaving done reopens it)
+  tracker-set-task --issue N --set key=value ...: edit the task block in the issue body
+  tracker-comment --issue N (--body .. | --body-file F) [--run]: --run marks an AI run report
+  tracker-sync    [--dry-run]: open issues without a stage -> new; closed -> done; done but open -> close
+  orchestrator-lock acquire|update|release|status [--issue N] [--timeout-hours 6]: one AI run at a time
 
 Global options (before the command): --log-root (default logs), --security-root (default
-security). Relative roots resolve against the current working directory.
+security), --work-root (default work). Relative roots resolve
+against the current working directory.
 """
 import argparse
+import configparser
 import json
 import os
 import re
@@ -29,6 +71,13 @@ from datetime import datetime
 SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "..", "assets", "log-template.md")
+SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache",
+             "site-packages", "dist-packages", "filestore", "sessions"}
+# project files that tell how a workspace runs Odoo and its tests; reported by find-odoo
+HINT_FILES = (".vscode/launch.json", ".vscode/tasks.json", ".vscode/settings.json", "Makefile",
+              "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
+              "Dockerfile", ".devcontainer/devcontainer.json", "pytest.ini", "setup.cfg",
+              "tox.ini", "README.md", "README.rst", "CLAUDE.md", "AGENTS.md")
 
 
 # ----------------------------------------------------------------- helpers
@@ -38,7 +87,7 @@ def slug(text, maximum=60):
 
 
 def write(path, text, append=False):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "a" if append else "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
 
@@ -65,24 +114,68 @@ def git(path, *cmd):
     return res.stdout if res.returncode == 0 else None
 
 
+def norm(path):
+    return os.path.normcase(os.path.normpath(os.path.abspath(path)))
+
+
 def remote_slug(url):
     """'https://github.com/OCA/project.git' or 'git@github.com:OCA/project' -> 'oca/project'."""
     m = re.search(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", url.strip())
     return f"{m.group(1)}/{m.group(2)}".lower() if m else None
 
 
-SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache"}
+_GH_CACHE = {}
+
+
+def gh_network(slug_, use_gh):
+    """Lower-case slugs of the GitHub repository, its parent and its source (fork root)."""
+    if not use_gh or not shutil.which("gh"):
+        return {slug_}
+    if slug_ not in _GH_CACHE:
+        try:
+            res = subprocess.run(["gh", "api", f"repos/{slug_}", "--jq", "[.full_name, .parent.full_name, .source.full_name]"],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
+            names = json.loads(res.stdout) if res.returncode == 0 else []
+        except (OSError, ValueError, subprocess.SubprocessError):
+            names = []
+        _GH_CACHE[slug_] = {n.lower() for n in names if n} | {slug_}
+    return _GH_CACHE[slug_]
+
+
+def names_related(a, b):
+    """Repository names that may belong to the same fork network: 'crm' and 'module-oca-crm'."""
+    a, b = a.lower(), b.lower()
+    return a == b or a.endswith("-" + b) or b.endswith("-" + a) or a.endswith("_" + b) or b.endswith("_" + a)
+
+
+def submodule_paths(path):
+    """Initialised submodules of the checkout at path (one level)."""
+    out = git(path, "config", "--file", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$") or ""
+    found = []
+    for line in out.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2:
+            sub = os.path.join(path, parts[1].strip())
+            if os.path.exists(os.path.join(sub, ".git")):
+                found.append(sub)
+    return found
 
 
 def git_dirs(root, depth):
-    """Directories under root (root included) that are a git checkout or worktree; does not
-    descend into a checkout once found."""
-    found = []
+    """Git checkouts and worktrees under root (root included), plus every initialised submodule
+    of each, recursively. A checkout's own folders are not walked: its submodules are read from
+    .gitmodules instead, which also reaches submodules nested deeper than `depth`."""
+    found, seen = [], set()
     stack = [(os.path.abspath(root), 0)]
     while stack:
         path, level = stack.pop()
+        key = norm(path)
+        if key in seen:
+            continue
+        seen.add(key)
         if os.path.exists(os.path.join(path, ".git")):
             found.append(path)
+            stack.extend((sub, 0) for sub in submodule_paths(path))
             continue
         if level >= depth:
             continue
@@ -96,61 +189,937 @@ def git_dirs(root, depth):
     return found
 
 
-def describe(path, wanted, fork):
+def workspace_roots(root, extra=None):
+    """The starting folder, the checkout it is in, and every superproject above that checkout."""
+    roots = []
+    if extra and os.path.isdir(extra):
+        roots.append(os.path.abspath(extra))
+    roots.append(os.path.abspath(root))
+    top = (git(root, "rev-parse", "--show-toplevel") or "").strip()
+    while top:
+        roots.append(os.path.abspath(top))
+        top = (git(top, "rev-parse", "--show-superproject-working-tree") or "").strip()
+    return roots
+
+
+def remotes_of(path):
     remotes = {}
     for line in (git(path, "remote", "-v") or "").splitlines():
         parts = line.split()
-        if len(parts) >= 2:
-            remotes.setdefault(parts[0], parts[1])
-    upstream = [n for n, u in remotes.items() if remote_slug(u) == wanted]
-    if not upstream:
+        if len(parts) >= 2 and parts[0] not in remotes:
+            remotes[parts[0]] = remote_slug(parts[1]) or parts[1]
+    return remotes
+
+
+def pick(names):
+    """Prefer the conventional remote names when several point to the same repository."""
+    return sorted(names, key=lambda n: (n not in ("upstream", "origin", "oca"), n))[0] if names else None
+
+
+def describe(path, ctx):
+    """Checkout info when one of its remotes is ctx['github'] or a repository of its fork network."""
+    remotes = remotes_of(path)
+    github, related, unverified = ctx["github"], {}, []
+    for name, rslug in remotes.items():
+        if "/" not in rslug:
+            continue
+        if rslug == github or rslug in ctx["network"]:
+            related[name] = rslug
+        elif names_related(rslug.split("/", 1)[1], github.split("/", 1)[1]):
+            if not ctx["gh_ok"]:
+                # no GitHub lookup possible: accept the name match, but say it is unconfirmed
+                related[name] = rslug
+                unverified.append(name)
+            elif gh_network(rslug, True) & ctx["network"]:
+                related[name] = rslug
+    if not related:
         return None
-    upstream.sort(key=lambda n: (n != "origin", n != "upstream", n))
-    fork_remote = None
-    if fork:
-        repo_name = wanted.split("/", 1)[1]
-        fork_remote = next((n for n, u in sorted(remotes.items()) if remote_slug(u) == f"{fork.lower()}/{repo_name}"), None)
+    target = pick([n for n, s in related.items() if s == github])
+    source = pick([n for n, s in remotes.items() if s == ctx["source"]])
+    fork = None
+    if ctx["fork"]:
+        fork = pick([n for n, s in remotes.items() if s == ctx["fork"]])
+    elif ctx["fork_owner"]:
+        fork = pick([n for n, s in related.items() if s.split("/", 1)[0] == ctx["fork_owner"]])
     status = git(path, "status", "--porcelain")
     busy = [op for op in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
             if os.path.exists(os.path.join(path, (git(path, "rev-parse", "--git-path", op) or "").strip()))]
+    branch = (git(path, "branch", "--show-current") or "").strip() or None
+    superproject = (git(path, "rev-parse", "--show-superproject-working-tree") or "").strip() or None
+    missing = []
+    taken = set(remotes)
+    for role, wanted, have in (("target", github, target), ("source", ctx["source"], source),
+                               ("fork", ctx["fork"], fork)):
+        if wanted and not have and wanted not in {m["slug"] for m in missing}:
+            name = "upstream" if "upstream" not in taken else wanted.split("/", 1)[0]
+            if role == "fork":
+                name = "fork" if "fork" not in taken else wanted.split("/", 1)[0]
+            taken.add(name)
+            missing.append({"role": role, "name": name, "slug": wanted,
+                            "command": f"git -C \"{os.path.normpath(path)}\" remote add {name} https://github.com/{wanted}.git"})
     return {
         "path": os.path.normpath(path),
-        "upstream_remote": upstream[0],
-        "fork_remote": fork_remote,
-        "branch": (git(path, "branch", "--show-current") or "").strip() or None,
+        "remotes": remotes,
+        "unverified_remotes": unverified,
+        "target_remote": target,
+        "source_remote": source,
+        "fork_remote": fork,
+        "missing_remotes": missing,
+        "branch": branch,
+        "head": (git(path, "rev-parse", "--short", "HEAD") or "").strip() or None,
+        "detached": branch is None,
+        "superproject": os.path.normpath(superproject) if superproject else None,
         "dirty": bool(status and status.strip()) or bool(busy),
         "in_progress": busy,
     }
 
 
+def ensure_excluded(path):
+    """Add path to .git/info/exclude of the repository containing it, unless already ignored.
+    Returns a short message, or None when nothing had to be done."""
+    target = os.path.abspath(path)
+    probe = target
+    while not os.path.isdir(probe):
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            return None
+        probe = parent
+    top = (git(probe, "rev-parse", "--show-toplevel") or "").strip()
+    if not top:
+        return None
+    rel = os.path.relpath(target, top).replace(os.sep, "/")
+    if rel.startswith(".."):
+        return None
+    if rel == ".":
+        return None  # the root is the repository itself (e.g. a dedicated automation repo)
+    try:
+        res = subprocess.run(["git", "-C", top, "check-ignore", "-q", "--no-index", rel + "/"],
+                             capture_output=True, text=True)
+        if res.returncode == 0:
+            return None
+    except OSError:
+        return None
+    exclude = (git(top, "rev-parse", "--git-path", "info/exclude") or "").strip()
+    if not exclude:
+        return None
+    if not os.path.isabs(exclude):
+        exclude = os.path.join(top, exclude)
+    pattern = f"/{rel}/"
+    if os.path.exists(exclude) and pattern in read(exclude).splitlines():
+        return None
+    write(exclude, f"{pattern}\n", append=True)
+    return f"excluded {pattern} in {os.path.normpath(exclude)}"
+
+
+# ----------------------------------------------------------------- project configuration
+CONFIG_NAMES = (".odoo-automation.yml", ".odoo-automation.yaml")
+TASKS = ("pr-review", "code-review", "module-migration", "commit-porting", "module-improvement")
+MODES = ("plan", "draft", "full")
+BUILTIN_DEFAULTS = {
+    "mode": "plan", "github_org": "OCA", "fork": "", "fork_owner": "", "log_root": "logs",
+    "security_root": "security", "work_root": "work",
+    "security_min_severity": "medium", "block_full_on_severity": "high", "allow_approve": False,
+    "allow_request_changes": False, "runboat_check": True, "merge_bot": True,
+}
+LEGACY_VERSION_KEYS = ("current_version", "next_version", "previous_version")  # older layout, read into versions
+TOP_KEYS = {"config_version", "defaults", "versions", "workspace", "scope", "tracker"}
+WORKSPACE_KEYS = {"odoo_bin", "odoo_config", "test_database", "test_args", "commit_rules", "pr_template", "notes"}
+ENTRY_KEYS = {"repo", "github", "source_github", "fork", "path", "modules", "odoo_version", "tasks",
+              "migration_issue"} | set(BUILTIN_DEFAULTS)
+
+
+def _strip_comment(line):
+    quote = None
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
+
+
+def _split_flow(text):
+    parts, cur, quote = [], "", None
+    for ch in text:
+        if quote:
+            cur += ch
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+            cur += ch
+        elif ch == ",":
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        parts.append(cur)
+    return [p.strip() for p in parts]
+
+
+def _scalar(text):
+    t = text.strip()
+    if len(t) >= 2 and t[0] == t[-1] and t[0] in "'\"":
+        inner = t[1:-1]
+        return inner.replace('\\"', '"').replace("\\\\", "\\") if t[0] == '"' else inner.replace("''", "'")
+    if t.startswith("[") and t.endswith("]"):
+        return [_scalar(p) for p in _split_flow(t[1:-1])]
+    if t == "{}":
+        return {}
+    if t in ("true", "True"):
+        return True
+    if t in ("false", "False"):
+        return False
+    if t in ("null", "~", ""):
+        return None
+    if re.fullmatch(r"-?\d+", t):
+        return int(t)
+    return t  # everything else stays a string, so 19.0 is "19.0", not a float
+
+
+_KEY = re.compile(r"^([A-Za-z0-9_.-]+|\"[^\"]*\"|'[^']*'):(?:\s+(.*))?$")
+
+
+def _block(lines, i, indent):
+    if i >= len(lines):
+        return None, i
+    if lines[i][1] == "-" or lines[i][1].startswith("- "):
+        out = []
+        while i < len(lines) and lines[i][0] == indent and (lines[i][1] == "-" or lines[i][1].startswith("- ")):
+            item = lines[i][1][1:].lstrip()
+            if not item:
+                if i + 1 < len(lines) and lines[i + 1][0] > indent:
+                    value, i = _block(lines, i + 1, lines[i + 1][0])
+                else:
+                    value, i = None, i + 1
+            elif _KEY.match(item):
+                lines[i] = (indent + len(lines[i][1]) - len(item), item, lines[i][2])
+                value, i = _block(lines, i, lines[i][0])
+            else:
+                value, i = _scalar(item), i + 1
+            out.append(value)
+        return out, i
+    out = {}
+    while i < len(lines) and lines[i][0] == indent:
+        m = _KEY.match(lines[i][1])
+        if not m:
+            raise ValueError(f"line {lines[i][2]}: expected 'key: value', got '{lines[i][1]}'")
+        key, rest = _scalar(m.group(1)), m.group(2)
+        if rest is not None and rest.strip():
+            out[key], i = _scalar(rest), i + 1
+        elif i + 1 < len(lines) and lines[i + 1][0] > indent:
+            out[key], i = _block(lines, i + 1, lines[i + 1][0])
+        elif i + 1 < len(lines) and lines[i + 1][0] == indent and lines[i + 1][1].startswith("-"):
+            out[key], i = _block(lines, i + 1, indent)
+        else:
+            out[key], i = None, i + 1
+    if i < len(lines) and lines[i][0] > indent:
+        raise ValueError(f"line {lines[i][2]}: unexpected indentation")
+    return out, i
+
+
+def parse_yaml(text):
+    """The YAML subset the configuration uses: block maps and lists, flow lists of scalars,
+    quoted and plain scalars, comments. No anchors, multi-line strings or flow maps."""
+    lines = []
+    for no, raw in enumerate(text.splitlines(), 1):
+        s = _strip_comment(raw).rstrip()
+        if not s.strip():
+            continue
+        body = s.lstrip(" ")
+        if body.startswith("\t"):
+            raise ValueError(f"line {no}: tabs are not allowed for indentation")
+        lines.append((len(s) - len(body), body, no))
+    if not lines:
+        return {}
+    value, i = _block(lines, 0, lines[0][0])
+    if i != len(lines):
+        raise ValueError(f"line {lines[i][2]}: unexpected content")
+    return value
+
+
+def find_config(start, explicit=None):
+    if explicit:
+        return os.path.abspath(explicit) if os.path.isfile(explicit) else sys.exit(f"config not found: {explicit}")
+    path = os.path.abspath(start)
+    while True:
+        for name in CONFIG_NAMES:
+            if os.path.isfile(os.path.join(path, name)):
+                return os.path.join(path, name)
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+
+
+def config_target(start):
+    """Where a new configuration goes: the root of the outermost repository around start."""
+    top = (git(start, "rev-parse", "--show-toplevel") or "").strip()
+    if not top:
+        return os.path.join(os.path.abspath(start), CONFIG_NAMES[0])
+    while True:
+        sup = (git(top, "rev-parse", "--show-superproject-working-tree") or "").strip()
+        if not sup:
+            return os.path.join(os.path.normpath(top), CONFIG_NAMES[0])
+        top = sup
+
+
+def _as_list(value):
+    if value is None:
+        return None
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+
+def check_config(cfg):
+    errors, warnings = [], []
+    if not isinstance(cfg, dict):
+        return ["the file must be a mapping at the top level"], warnings
+    for key in cfg:
+        if key not in TOP_KEYS:
+            warnings.append(f"unknown top-level key '{key}'")
+    defaults = cfg.get("defaults") or {}
+    for key in defaults:
+        if key not in BUILTIN_DEFAULTS and key not in LEGACY_VERSION_KEYS:
+            warnings.append(f"unknown key defaults.{key}")
+    for key in (cfg.get("workspace") or {}):
+        if key not in WORKSPACE_KEYS:
+            warnings.append(f"unknown key workspace.{key}")
+    for where, values in [("defaults", defaults)] + [(f"scope[{n}]", e) for n, e in enumerate(cfg.get("scope") or [])
+                                                     if isinstance(e, dict)]:
+        if "mode" in values and values["mode"] not in MODES:
+            errors.append(f"{where}.mode must be one of {', '.join(MODES)}")
+        for key in ("security_min_severity", "block_full_on_severity"):
+            if key in values and str(values[key]).lower() not in SEVERITY_RANK:
+                errors.append(f"{where}.{key} must be one of {', '.join(SEVERITY_RANK)}")
+    for name, value in (cfg.get("versions") or {}).items():
+        if not re.fullmatch(r"\d+\.0", str(value)):
+            errors.append(f"versions.{name} must look like 19.0 (quote it), got '{value}'")
+    scope = cfg.get("scope")
+    if scope is not None and not isinstance(scope, list):
+        errors.append("scope must be a list")
+    for n, entry in enumerate(scope or []):
+        if not isinstance(entry, dict) or not entry.get("repo"):
+            errors.append(f"scope[{n}] needs a repo")
+            continue
+        for key in entry:
+            if key not in ENTRY_KEYS:
+                warnings.append(f"unknown key scope[{n}].{key}")
+        if "modules" not in entry:
+            errors.append(f"scope[{n}] ({entry['repo']}) needs modules (a list, or [\"*\"])")
+        for task in _as_list(entry.get("tasks")) or []:
+            if task not in TASKS:
+                errors.append(f"scope[{n}].tasks: unknown task '{task}' ({', '.join(TASKS)})")
+        for version in _as_list(entry.get("odoo_version")) or []:
+            if not re.fullmatch(r"\d+\.0", version) and version not in (cfg.get("versions") or {}):
+                errors.append(f"scope[{n}].odoo_version: '{version}' must look like 19.0 or be a name under versions")
+    tracker = cfg.get("tracker")
+    if tracker is not None:
+        if not isinstance(tracker, dict) or "/" not in str(tracker.get("github") or ""):
+            errors.append("tracker.github must be OWNER/REPO")
+        else:
+            for key in tracker:
+                if key not in TRACKER_KEYS:
+                    warnings.append(f"unknown key tracker.{key}")
+            for key in (tracker.get("stages") or {}):
+                if key not in DEFAULT_STAGES:
+                    errors.append(f"tracker.stages.{key}: the stages are {', '.join(DEFAULT_STAGES)} (rename their values, not the keys)")
+            if not tracker.get("project"):
+                warnings.append("tracker.project is not set: issues are created, but not tracked on a project board")
+    for key, value in (cfg.get("workspace") or {}).items():
+        if re.search(r"password|token|secret", f"{key}={value}", re.I) and not re.search(r"\$\{?\w+", str(value)):
+            warnings.append(f"workspace.{key} seems to hold a secret: reference an environment variable or the Odoo config instead")
+    return errors, warnings
+
+
+def expand(value, entry, github_org):
+    if not isinstance(value, str):
+        return value
+    github = entry.get("github") or f"{github_org}/{entry.get('repo')}"
+    return value.replace("{repo}", str(entry.get("repo"))).replace("{github}", github) \
+        .replace("{github_repo}", github.split("/", 1)[-1]).replace("{github_owner}", github.split("/", 1)[0])
+
+
+# ----------------------------------------------------------------- tracker (GitHub issues + project)
+DEFAULT_STAGES = {"new": "New", "ai_queue": "AI Queue", "ai_working": "AI Working",
+                  "human_review": "Human Review", "done": "Done"}
+STAGE_STYLE = {
+    "new": ("GRAY", "Created by a person or an automation; waits for a human to review, comment and queue it"),
+    "ai_queue": ("BLUE", "Approved by a human; the orchestrator starts the topmost item next"),
+    "ai_working": ("YELLOW", "An AI run is processing it; at most one item at a time"),
+    "human_review": ("ORANGE", "AI finished a step or has questions; a human reviews and decides"),
+    "done": ("GREEN", "No further action; the issue is closed"),
+}
+TRACKER_KEYS = {"github", "project_owner", "project", "status_field", "stages", "lock_timeout_hours", "security_label"}
+LABEL_STYLE = {"security": ("B60205", "Security finding (odoo-security-review); private tracker only")}
+TASK_START, TASK_END = "<!-- odoo-automation:task -->", "<!-- /odoo-automation:task -->"
+RUN_MARK = "<!-- odoo-automation:run -->"
+KEY_RE = re.compile(r"<!-- odoo-automation:key=(\S+) -->")
+
+
+def gh_try(args, input_text=None):
+    if not shutil.which("gh"):
+        sys.exit("gh not found on PATH")
+    res = subprocess.run(["gh", *args], input=input_text, capture_output=True, text=True, encoding="utf-8")
+    return res.stdout if res.returncode == 0 else None, res.stderr.strip()
+
+
+def gh_run(args, input_text=None):
+    out, err = gh_try(args, input_text)
+    if out is None:
+        hint = "\nthe token needs the project scope: gh auth refresh -s project" if "project" in err and "scope" in err else ""
+        sys.exit(f"gh {' '.join(args[:2])} failed: {err}{hint}")
+    return out
+
+
+def graphql(query, **variables):
+    data = json.loads(gh_run(["api", "graphql", "--input", "-"], json.dumps({"query": query, "variables": variables})))
+    if data.get("errors"):
+        sys.exit("GraphQL: " + "; ".join(e.get("message", "?") for e in data["errors"]))
+    return data["data"]
+
+
+def load_tracker(args):
+    path = find_config(args.root, getattr(args, "config", None))
+    t = {}
+    if path:
+        try:
+            t = (parse_yaml(read(path)) or {}).get("tracker") or {}
+        except ValueError as exc:
+            sys.exit(f"{path}: {exc}")
+    github = getattr(args, "tracker", None) or t.get("github")
+    if not github or "/" not in str(github):
+        sys.exit("no tracker repository: set tracker.github in .odoo-automation.yml (odoo-config skill) or pass --tracker OWNER/REPO")
+    project = getattr(args, "project", None) or t.get("project")
+    return {"config": path, "github": str(github), "owner": getattr(args, "owner", None) or t.get("project_owner") or str(github).split("/")[0],
+            "project": int(project) if project else None, "status_field": t.get("status_field") or "Status",
+            "stages": {**DEFAULT_STAGES, **(t.get("stages") or {})},
+            "lock_timeout_hours": float(t.get("lock_timeout_hours") or 6),
+            "security_label": str(t.get("security_label") or "security")}
+
+
+PROJECT_Q = """query($owner:String!,$number:Int!,$field:String!){ repositoryOwner(login:$owner){ id
+  ... on ProjectV2Owner{ projectV2(number:$number){ id number title url closed items(first:1){ totalCount }
+    views(first:20){ nodes{ name layout } }
+    field(name:$field){ ... on ProjectV2SingleSelectField{ id name options{ id name color description } } } } } } }"""
+
+
+def get_project(t, required=True):
+    if not t["project"]:
+        if required:
+            sys.exit("no tracker project number: set tracker.project (odoo-config skill) or pass --project N")
+        return None
+    data = graphql(PROJECT_Q, owner=t["owner"], number=t["project"], field=t["status_field"])
+    project = ((data.get("repositoryOwner") or {}).get("projectV2"))
+    if not project and required:
+        sys.exit(f"project {t['owner']}#{t['project']} not found or not readable")
+    return project
+
+
+def option_for(project, t, stage):
+    name = t["stages"].get(stage)
+    if not name:
+        sys.exit(f"unknown stage '{stage}' ({', '.join(t['stages'])})")
+    field = project.get("field") or {}
+    for opt in field.get("options") or []:
+        if opt["name"].lower() == str(name).lower():
+            return field["id"], opt["id"]
+    sys.exit(f"the {t['status_field']} field has no option '{name}': run tracker-setup --stages")
+
+
+ITEMS_Q = """query($id:ID!,$field:String!,$after:String){ node(id:$id){ ... on ProjectV2{
+  items(first:100, after:$after, orderBy:{field:POSITION, direction:ASC}){ pageInfo{ hasNextPage endCursor }
+    nodes{ id isArchived fieldValueByName(name:$field){ ... on ProjectV2ItemFieldSingleSelectValue{ name } }
+      content{ __typename ... on Issue{ number title url state updatedAt repository{ nameWithOwner } }
+               ... on PullRequest{ number title url state updatedAt repository{ nameWithOwner } }
+               ... on DraftIssue{ title } } } } } } }"""
+
+
+def project_items(project, t):
+    names = {str(v).lower(): k for k, v in t["stages"].items()}
+    items, after = [], None
+    while True:
+        page = graphql(ITEMS_Q, id=project["id"], field=t["status_field"], after=after)["node"]["items"]
+        for node in page["nodes"]:
+            if node["isArchived"]:
+                continue
+            c = node.get("content") or {}
+            status = (node.get("fieldValueByName") or {}).get("name")
+            items.append({"item_id": node["id"], "type": c.get("__typename"), "number": c.get("number"),
+                          "title": c.get("title"), "url": c.get("url"), "state": c.get("state"),
+                          "repo": (c.get("repository") or {}).get("nameWithOwner"), "updated": c.get("updatedAt"),
+                          "stage": names.get(str(status).lower()) if status else None, "stage_name": status})
+        if not page["pageInfo"]["hasNextPage"]:
+            return items
+        after = page["pageInfo"]["endCursor"]
+
+
+def ensure_item(project, t, number):
+    node_id = gh_run(["api", f"repos/{t['github']}/issues/{number}", "--jq", ".node_id"]).strip()
+    data = graphql("mutation($p:ID!,$c:ID!){ addProjectV2ItemById(input:{projectId:$p, contentId:$c}){ item{ id } } }",
+                   p=project["id"], c=node_id)
+    return data["addProjectV2ItemById"]["item"]["id"]
+
+
+def set_stage(project, t, item_id, stage):
+    field_id, option_id = option_for(project, t, stage)
+    graphql("""mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){ updateProjectV2ItemFieldValue(input:{projectId:$p, itemId:$i,
+               fieldId:$f, value:{singleSelectOptionId:$o}}){ projectV2Item{ id } } }""",
+            p=project["id"], i=item_id, f=field_id, o=option_id)
+
+
+def parse_task_block(body):
+    start, end = body.find(TASK_START), body.find(TASK_END)
+    if start < 0 or end < start:
+        return None
+    inner = re.sub(r"^\s*```[a-z]*\s*$", "", body[start + len(TASK_START):end], flags=re.M)
+    task = {}
+    for line in inner.splitlines():
+        m = re.match(r"^\s*([a-z_]+)\s*:\s*(.*?)\s*$", line)
+        if m:
+            task[m.group(1)] = m.group(2)
+    return task
+
+
+def render_task_block(task):
+    lines = [f"{k}: {v}" for k, v in task.items() if v not in (None, "")]
+    return f"{TASK_START}\n```text\n" + "\n".join(lines) + f"\n```\n{TASK_END}"
+
+
+def issue_number(value):
+    m = re.search(r"(\d+)\s*$", str(value))
+    if not m:
+        sys.exit(f"not an issue number or URL: {value}")
+    return int(m.group(1))
+
+
+def cmd_tracker_check(args):
+    t = load_tracker(args)
+    result = {"config": t["config"], "tracker": t["github"], "owner": t["owner"], "project": t["project"],
+              "stages": t["stages"]}
+    auth = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, encoding="utf-8")
+    result["token_has_project_scope"] = "'project'" in (auth.stdout or "") + (auth.stderr or "")
+    repo, err = gh_try(["api", f"repos/{t['github']}", "--jq", "{full_name, visibility, has_issues, owner_type: .owner.type}"])
+    result["repo"] = json.loads(repo) if repo else None
+    if not repo:
+        result["repo_error"] = err
+    owner, repo_name = t["github"].split("/", 1)
+    linked, err = gh_try(["api", "graphql", "--input", "-"], json.dumps({"query": """query($o:String!,$n:String!){
+        repository(owner:$o, name:$n){ projectsV2(first:20){ nodes{ number title url closed } } } }""",
+                                                                       "variables": {"o": owner, "n": repo_name}}))
+    if linked:
+        data = json.loads(linked).get("data") or {}
+        result["linked_projects"] = (((data.get("repository") or {}).get("projectsV2") or {}).get("nodes")) or []
+    else:
+        result["linked_projects_error"] = err
+    project = None
+    if t["project"]:
+        out, err = gh_try(["api", "graphql", "--input", "-"], json.dumps(
+            {"query": PROJECT_Q, "variables": {"owner": t["owner"], "number": t["project"], "field": t["status_field"]}}))
+        project = ((json.loads(out).get("data") or {}).get("repositoryOwner") or {}).get("projectV2") if out else None
+        if not project:
+            result["project_error"] = err or "project not found or not readable"
+    if project:
+        options = [o["name"] for o in (project.get("field") or {}).get("options") or []]
+        result["project_info"] = {"title": project["title"], "url": project["url"], "closed": project["closed"],
+                                  "items": project["items"]["totalCount"], "status_options": options,
+                                  "missing_stages": [v for v in t["stages"].values()
+                                                     if str(v).lower() not in {o.lower() for o in options}],
+                                  "linked": any(p.get("number") == t["project"] for p in result.get("linked_projects", [])),
+                                  "views": [v["name"] for v in project["views"]["nodes"]]}
+    print(json.dumps(result, indent=2))
+
+
+def cmd_tracker_setup(args):
+    t = load_tracker(args)
+    owner, repo_name = t["github"].split("/", 1)
+    ids = graphql("query($o:String!,$n:String!,$l:String!){ repository(owner:$o, name:$n){ id } repositoryOwner(login:$l){ id } }",
+                  o=owner, n=repo_name, l=t["owner"])
+    actions = []
+    if args.create_title:
+        if t["project"]:
+            sys.exit("a project number is already configured; drop --create-title or the project number")
+        data = graphql("""mutation($o:ID!,$t:String!,$r:ID!){ createProjectV2(input:{ownerId:$o, title:$t, repositoryId:$r}){
+                          projectV2{ number url } } }""", o=ids["repositoryOwner"]["id"], t=args.create_title, r=ids["repository"]["id"])
+        t["project"] = data["createProjectV2"]["projectV2"]["number"]
+        actions.append(f"created project {data['createProjectV2']['projectV2']['url']} linked to {t['github']}")
+    project = get_project(t)
+    if args.link and not args.create_title:
+        graphql("mutation($p:ID!,$r:ID!){ linkProjectV2ToRepository(input:{projectId:$p, repositoryId:$r}){ repository{ id } } }",
+                p=project["id"], r=ids["repository"]["id"])
+        actions.append(f"linked project {t['project']} to {t['github']}")
+    if args.stages:
+        field = project.get("field")
+        existing = {o["name"].lower(): o for o in (field or {}).get("options") or []}
+        wanted = []
+        for key, name in t["stages"].items():
+            color, desc = STAGE_STYLE.get(key, ("GRAY", ""))
+            opt = existing.get(str(name).lower())
+            wanted.append({**({"id": opt["id"]} if opt else {}), "name": str(name),
+                           "color": (opt or {}).get("color") or color, "description": (opt or {}).get("description") or desc})
+        if project["items"]["totalCount"]:  # keep options that items may use
+            names = {w["name"].lower() for w in wanted}
+            wanted += [{"id": o["id"], "name": o["name"], "color": o["color"], "description": o.get("description") or ""}
+                       for k, o in existing.items() if k not in names]
+        if field:
+            graphql("mutation($f:ID!,$o:[ProjectV2SingleSelectFieldOptionInput!]){ updateProjectV2Field(input:{fieldId:$f, singleSelectOptions:$o}){ clientMutationId } }",
+                    f=field["id"], o=wanted)
+        else:
+            graphql("""mutation($p:ID!,$n:String!,$o:[ProjectV2SingleSelectFieldOptionInput!]){ createProjectV2Field(input:{projectId:$p,
+                       dataType:SINGLE_SELECT, name:$n, singleSelectOptions:$o}){ clientMutationId } }""",
+                    p=project["id"], n=t["status_field"], o=wanted)
+        actions.append(f"{t['status_field']} options: {', '.join(w['name'] for w in wanted)}")
+    if args.view and args.view not in [v["name"] for v in project["views"]["nodes"]]:
+        graphql("mutation($p:ID!,$n:String!){ createProjectV2View(input:{projectId:$p, name:$n, layout:BOARD_LAYOUT}){ clientMutationId } }",
+                p=project["id"], n=args.view)
+        actions.append(f"created board view '{args.view}'")
+    print(json.dumps({"project": t["project"], "owner": t["owner"], "url": project["url"], "actions": actions}, indent=2))
+
+
+def cmd_tracker_list(args):
+    t = load_tracker(args)
+    project = get_project(t)
+    items = project_items(project, t)
+    if args.stage:
+        items = [i for i in items if i["stage"] in args.stage]
+    print(json.dumps({"project": project["url"], "items": items}, indent=2))
+
+
+def cmd_tracker_issue(args):
+    t = load_tracker(args)
+    n = issue_number(args.issue)
+    data = json.loads(gh_run(["issue", "view", str(n), "--repo", t["github"], "--json",
+                              "number,title,body,state,url,comments,updatedAt"]))
+    comments = data.pop("comments") or []
+    last_run = max((i for i, c in enumerate(comments) if RUN_MARK in (c.get("body") or "")), default=None)
+    since = comments[last_run + 1:] if last_run is not None else comments
+    data["task"] = parse_task_block(data.get("body") or "")
+    key = KEY_RE.search(data.get("body") or "")
+    data["key"] = key.group(1) if key else None
+    data["last_run"] = comments[last_run] if last_run is not None else None
+    data["runs"] = sum(1 for c in comments if RUN_MARK in (c.get("body") or ""))
+    data["feedback"] = [{"author": (c.get("author") or {}).get("login"), "created": c.get("createdAt"), "body": c.get("body"),
+                         "url": c.get("url")} for c in since]
+    if t["project"]:
+        project = get_project(t)
+        data["stage"] = next((i["stage"] for i in project_items(project, t) if i["number"] == n and i["type"] == "Issue"), None)
+    print(json.dumps(data, indent=2))
+
+
+def tracker_visibility(t):
+    out, err = gh_try(["api", f"repos/{t['github']}", "--jq", ".visibility"])
+    if out is None:
+        sys.exit(f"tracker repository {t['github']} not readable: {err}")
+    return out.strip().lower()
+
+
+def ensure_label(t, name):
+    existing = json.loads(gh_run(["label", "list", "--repo", t["github"], "--limit", "500", "--json", "name"]))
+    if any(l["name"].lower() == name.lower() for l in existing):
+        return False
+    color, desc = LABEL_STYLE.get(name, ("C5DEF5", "odoo-oca-automation"))
+    if name == t.get("security_label"):
+        color, desc = LABEL_STYLE["security"]
+    gh_run(["label", "create", name, "--repo", t["github"], "--color", color, "--description", desc])
+    return True
+
+
+def cmd_tracker_create(args):
+    t = load_tracker(args)
+    if args.require_private or args.security:
+        visibility = tracker_visibility(t)
+        if visibility not in ("private", "internal"):
+            print(json.dumps({"created": False, "refused": f"tracker {t['github']} is {visibility}: not for this content"}, indent=2))
+            sys.exit(4)
+    labels = list(args.label or [])
+    if args.security:
+        labels.append(t["security_label"])
+    created_labels = [name for name in labels if ensure_label(t, name)]
+    body = read(args.body_file) if args.body_file else (args.body or "")
+    if args.key:
+        out = gh_run(["issue", "list", "--repo", t["github"], "--state", "open", "--limit", "1000",
+                      "--json", "number,url,body"])
+        for issue in json.loads(out):
+            m = KEY_RE.search(issue.get("body") or "")
+            if m and m.group(1) == args.key:
+                print(json.dumps({"created": False, "number": issue["number"], "url": issue["url"]}, indent=2))
+                return
+        if f"odoo-automation:key={args.key}" not in body:
+            body = body.rstrip() + f"\n\n<!-- odoo-automation:key={args.key} -->\n"
+    label_args = [arg for name in labels for arg in ("--label", name)]
+    url = gh_run(["issue", "create", "--repo", t["github"], "--title", args.title, "--body-file", "-", *label_args],
+                 body).strip().splitlines()[-1]
+    number = issue_number(url)
+    result = {"created": True, "number": number, "url": url}
+    if labels:
+        result["labels"] = labels
+    if created_labels:
+        result["labels_created"] = created_labels
+    if t["project"]:
+        project = get_project(t)
+        set_stage(project, t, ensure_item(project, t, number), args.stage)
+        result["stage"] = args.stage
+    print(json.dumps(result, indent=2))
+
+
+def cmd_tracker_move(args):
+    t = load_tracker(args)
+    project = get_project(t)
+    n = issue_number(args.issue)
+    set_stage(project, t, ensure_item(project, t, n), args.stage)
+    state = gh_run(["issue", "view", str(n), "--repo", t["github"], "--json", "state", "--jq", ".state"]).strip()
+    if args.stage == "done" and state == "OPEN":
+        gh_run(["issue", "close", str(n), "--repo", t["github"]])
+    elif args.stage != "done" and state == "CLOSED":
+        gh_run(["issue", "reopen", str(n), "--repo", t["github"]])
+    print(json.dumps({"number": n, "stage": args.stage}, indent=2))
+
+
+def cmd_tracker_set_task(args):
+    t = load_tracker(args)
+    n = issue_number(args.issue)
+    body = json.loads(gh_run(["issue", "view", str(n), "--repo", t["github"], "--json", "body"]))["body"] or ""
+    task = parse_task_block(body) or {}
+    for pair in args.set or []:
+        key, _, value = pair.partition("=")
+        task[key.strip()] = value.strip()
+    block = render_task_block(task)
+    start, end = body.find(TASK_START), body.find(TASK_END)
+    body = body[:start] + block + body[end + len(TASK_END):] if start >= 0 and end > start else block + "\n\n" + body
+    gh_run(["issue", "edit", str(n), "--repo", t["github"], "--body-file", "-"], body)
+    print(json.dumps({"number": n, "task": task}, indent=2))
+
+
+def cmd_tracker_comment(args):
+    t = load_tracker(args)
+    body = read(args.body_file) if args.body_file else args.body
+    if not body:
+        sys.exit("provide --body or --body-file")
+    if args.run and RUN_MARK not in body:
+        body = RUN_MARK + "\n" + body
+    url = gh_run(["issue", "comment", str(issue_number(args.issue)), "--repo", t["github"], "--body-file", "-"], body).strip()
+    print(url)
+
+
+def cmd_tracker_sync(args):
+    t = load_tracker(args)
+    project = get_project(t)
+    items = {i["number"]: i for i in project_items(project, t) if i["type"] == "Issue" and i["repo"] and i["repo"].lower() == t["github"].lower()}
+    issues = json.loads(gh_run(["issue", "list", "--repo", t["github"], "--state", "open", "--limit", "1000", "--json", "number,title"]))
+    actions = []
+    for issue in issues:
+        item = items.get(issue["number"])
+        if not item or not item["stage"]:
+            actions.append({"number": issue["number"], "do": "set new", "title": issue["title"]})
+            if not args.dry_run:
+                set_stage(project, t, item["item_id"] if item else ensure_item(project, t, issue["number"]), "new")
+    open_numbers = {i["number"] for i in issues}
+    for n, item in items.items():
+        if n not in open_numbers and item["stage"] != "done":
+            actions.append({"number": n, "do": "closed issue -> done", "title": item["title"]})
+            if not args.dry_run:
+                set_stage(project, t, item["item_id"], "done")
+        elif n in open_numbers and item["stage"] == "done":
+            actions.append({"number": n, "do": "done -> close issue", "title": item["title"]})
+            if not args.dry_run:
+                gh_run(["issue", "close", str(n), "--repo", t["github"]])
+    print(json.dumps({"dry_run": args.dry_run, "actions": actions}, indent=2))
+
+
+def cmd_orchestrator_lock(args):
+    path = os.path.join(args.log_root, "orchestrator.lock")
+    now = datetime.now()
+    holder = json.loads(read(path)) if os.path.exists(path) else None
+    age = (now - datetime.fromisoformat(holder["started"])).total_seconds() / 3600 if holder else None
+    if args.action == "status":
+        print(json.dumps({"lock": path, "holder": holder, "age_hours": age}, indent=2))
+    elif args.action == "acquire":
+        if holder and age is not None and age < args.timeout_hours:
+            print(json.dumps({"acquired": False, "holder": holder, "age_hours": round(age, 2)}, indent=2))
+            sys.exit(3)
+        ensure_excluded(args.log_root)
+        write(path, json.dumps({"started": now.isoformat(timespec="seconds"), "issue": args.issue}))
+        print(json.dumps({"acquired": True, "stale_holder": holder}, indent=2))
+    elif args.action == "update":
+        if not holder:
+            sys.exit("no lock held")
+        holder["issue"] = args.issue
+        write(path, json.dumps(holder))
+        print(json.dumps(holder))
+    elif args.action == "release":
+        if os.path.exists(path):
+            os.remove(path)
+        print("released")
+
+
 # ----------------------------------------------------------------- commands
+def cmd_config_show(args):
+    path = find_config(args.root, args.config)
+    result = {"config": path, "target": None if path else config_target(args.root)}
+    if not path:
+        result.update({"in_scope": True, "reason": "no configuration: arguments and built-in defaults only",
+                       "effective": dict(BUILTIN_DEFAULTS)})
+        print(json.dumps(result, indent=2))
+        return
+    try:
+        cfg = parse_yaml(read(path)) or {}
+    except ValueError as exc:
+        sys.exit(f"{path}: {exc}")
+    errors, warnings = check_config(cfg)
+    result.update({"errors": errors, "warnings": warnings})
+    defaults = {**BUILTIN_DEFAULTS, **(cfg.get("defaults") or {})}
+    versions = {k[: -len("_version")]: str(v) for k, v in defaults.items() if k in LEGACY_VERSION_KEYS}
+    versions.update({k: str(v) for k, v in (cfg.get("versions") or {}).items()})
+    for key in LEGACY_VERSION_KEYS:
+        defaults.pop(key, None)
+    version = versions.get(args.version, args.version) if args.version else None
+    result.update({"versions": versions, "version": version, "workspace": cfg.get("workspace") or {}})
+    base = os.path.dirname(path)
+    entries = [e for e in (cfg.get("scope") or []) if isinstance(e, dict) and e.get("repo")]
+    entry = None
+    if args.repo or args.github:
+        for e in entries:
+            gh_slug = (e.get("github") or f"{defaults['github_org']}/{e['repo']}").lower()
+            if (args.repo and e["repo"] == args.repo) or (args.github and args.github.lower() == gh_slug):
+                entry = e
+                break
+    effective = dict(defaults)
+    if entry:
+        effective.update({k: v for k, v in entry.items() if k in BUILTIN_DEFAULTS})
+        effective.update({k: entry.get(k) for k in ("repo", "source_github", "migration_issue") if entry.get(k)})
+        effective["github"] = entry.get("github") or f"{defaults['github_org']}/{entry['repo']}"
+        if entry.get("fork"):
+            effective["fork"] = entry["fork"]
+        if entry.get("path"):
+            effective["path"] = os.path.normpath(os.path.join(base, entry["path"]))
+    elif args.repo:
+        effective["repo"] = args.repo
+        effective["github"] = args.github or f"{defaults['github_org']}/{args.repo}"
+    for key in ("fork", "source_github"):
+        if effective.get(key):
+            effective[key] = expand(effective[key], entry or {"repo": args.repo, "github": effective.get("github")},
+                                    defaults["github_org"])
+    ws = dict(cfg.get("workspace") or {})
+    for key in ("odoo_bin", "odoo_config", "commit_rules", "pr_template"):
+        if ws.get(key) and not os.path.isabs(str(ws[key])):
+            ws[key] = os.path.normpath(os.path.join(base, str(ws[key])))
+    if ws.get("test_database") and args.module and "," not in args.module:
+        ws["test_database"] = str(ws["test_database"]).replace("{module}", args.module) \
+            .replace("{version_major}", (version or "").split(".")[0])
+    result["workspace"] = ws
+    result["entry"] = entry
+    # scope decision
+    if "scope" not in cfg:
+        result.update({"in_scope": True, "reason": "configuration has no scope: every repo and module allowed"})
+    elif not (args.repo or args.github):
+        result.update({"in_scope": None, "reason": "pass --repo or --github to check the scope"})
+    elif not entry:
+        result.update({"in_scope": False, "reason": "repo not listed under scope"})
+    else:
+        reasons = []
+        allowed_versions = [versions.get(v, v) for v in _as_list(entry.get("odoo_version")) or []]
+        if version and allowed_versions and version not in allowed_versions:
+            reasons.append(f"version {version} not in {allowed_versions}")
+        allowed_tasks = _as_list(entry.get("tasks"))
+        if args.task and allowed_tasks and args.task not in allowed_tasks:
+            reasons.append(f"task {args.task} not in {allowed_tasks}")
+        modules = _as_list(entry.get("modules")) or []
+        per_module = {}
+        for mod in [m.strip() for m in (args.module or "").split(",") if m.strip()]:
+            per_module[mod] = "*" in modules or mod in modules
+        if per_module:
+            result["modules"] = per_module
+            if not any(per_module.values()):
+                reasons.append("no requested module is listed")
+        result["in_scope"] = not reasons
+        result["reason"] = "; ".join(reasons) or "listed under scope"
+    result["effective"] = effective
+    print(json.dumps(result, indent=2))
+    if args.check and errors:
+        sys.exit(1)
+
+
+def cmd_scan_workspace(args):
+    roots = workspace_roots(args.root)
+    use_gh = not args.no_gh and bool(shutil.which("gh"))
+    seen, repos = set(), []
+    for start in roots:
+        for path in git_dirs(start, args.depth):
+            if norm(path) in seen:
+                continue
+            seen.add(norm(path))
+            remotes = remotes_of(path)
+            info = {"path": os.path.normpath(path), "remotes": remotes,
+                    "branch": (git(path, "branch", "--show-current") or "").strip() or None,
+                    "superproject": ((git(path, "rev-parse", "--show-superproject-working-tree") or "").strip() or None)}
+            parents = {}
+            for name, rslug in remotes.items():
+                if use_gh and "/" in rslug:
+                    net = gh_network(rslug, True) - {rslug}
+                    if net:
+                        parents[name] = sorted(net)
+            info["fork_of"] = parents
+            modules = []
+            try:
+                for entry in sorted(os.scandir(path), key=lambda e: e.name):
+                    if entry.is_dir() and os.path.isfile(os.path.join(entry.path, "__manifest__.py")):
+                        modules.append(entry.name)
+            except OSError:
+                pass
+            info["module_count"] = len(modules)
+            if args.modules:
+                info["modules"] = modules
+            info["kind"] = "odoo-server" if os.path.isfile(os.path.join(path, "odoo-bin")) else \
+                ("addons" if modules else "other")
+            repos.append(info)
+    print(json.dumps({"roots": [os.path.normpath(r) for r in dict.fromkeys(roots)],
+                      "config": find_config(args.root), "config_target": config_target(args.root),
+                      "repos": repos}, indent=2))
+
+
 def cmd_find_checkout(args):
-    wanted = remote_slug(f"github.com/{args.github}")
-    if not wanted:
+    github = remote_slug(f"github.com/{args.github}")
+    if not github:
         sys.exit(f"--github must be OWNER/REPO, got '{args.github}'")
-    candidates = []
-    if args.path and os.path.isdir(args.path):
-        candidates.append(os.path.abspath(args.path))
-    top = git(args.root, "rev-parse", "--show-toplevel")
-    if top:
-        candidates.append(os.path.abspath(top.strip()))
-    candidates += git_dirs(args.root, args.depth)
+    source = remote_slug(f"github.com/{args.source_github}") if args.source_github else github
+    fork = remote_slug(f"github.com/{args.fork}") if args.fork else None
+    ctx = {"github": github, "source": source, "fork": fork,
+           "fork_owner": args.fork_owner.lower() if args.fork_owner else None,
+           "use_gh": not args.no_gh}
+    ctx["gh_ok"] = ctx["use_gh"] and bool(shutil.which("gh")) and \
+        subprocess.run(["gh", "auth", "status"], capture_output=True).returncode == 0
+    ctx["network"] = gh_network(github, ctx["gh_ok"]) |{source} | ({fork} if fork else set())
+    candidates, seen_roots = [], set()
+    for start in workspace_roots(args.root, args.path):
+        if norm(start) in seen_roots:
+            continue
+        seen_roots.add(norm(start))
+        candidates += git_dirs(start, args.depth)
     seen, checkouts = set(), []
     for path in candidates:
-        info = describe(path, wanted, args.fork_owner)
+        if norm(path) in seen:
+            continue
+        info = describe(path, ctx)
         if not info:
+            seen.add(norm(path))
             continue
         # add every worktree of that repository, wherever it lives
         paths = [info["path"]] + [line[9:].strip() for line in (git(path, "worktree", "list", "--porcelain") or "").splitlines()
                                   if line.startswith("worktree ")]
         for p in paths:
-            key = os.path.normcase(os.path.abspath(p))
-            if key in seen or not os.path.isdir(p):
+            key = norm(p)
+            # a submodule lists its git dir (.git/modules/...) as a worktree: not a working tree
+            if key in seen or not os.path.isdir(p) or ".git" in re.split(r"[\\/]", os.path.normpath(p)):
                 continue
             seen.add(key)
-            d = info if key == os.path.normcase(os.path.abspath(info["path"])) else describe(p, wanted, args.fork_owner)
+            d = info if key == norm(info["path"]) else describe(p, ctx)
             if d:
                 checkouts.append(d)
+    # prefer a checkout that already has the target remote, then one that is not detached
+    checkouts.sort(key=lambda c: (c["target_remote"] is None, c["detached"]))
     clean = [c for c in checkouts if not c["dirty"]]
     if clean:
         result = {"action": "use", "checkout": clean[0]}
@@ -158,15 +1127,107 @@ def cmd_find_checkout(args):
         result = {"action": "worktree", "checkout": checkouts[0]}
     else:
         result = {"action": "clone", "checkout": None}
-    result["github"] = args.github
-    result["all"] = checkouts
+    result.update({"github": github, "source_github": source, "fork": fork, "all": checkouts})
     print(json.dumps(result, indent=2))
+
+
+def odoo_version(server_dir):
+    release = os.path.join(server_dir, "odoo", "release.py")
+    if not os.path.exists(release):
+        return None
+    m = re.search(r"^version_info\s*=\s*\((\d+),\s*(\d+)", read(release), re.M)
+    if m:
+        return f"{m.group(1)}.{m.group(2)}"
+    m = re.search(r"^version_info\s*=\s*\(['\"]saas~(\d+\.\d+)", read(release), re.M)
+    return f"saas~{m.group(1)}" if m else None
+
+
+def find_files(root, names, depth):
+    hits, stack = [], [(os.path.abspath(root), 0)]
+    while stack:
+        path, level = stack.pop()
+        try:
+            entries = list(os.scandir(path))
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_file() and entry.name in names:
+                hits.append(entry.path)
+            elif entry.is_dir(follow_symlinks=False) and level < depth and entry.name not in SKIP_DIRS \
+                    and not entry.name.startswith(".") and entry.name not in ("addons", "static", "i18n", "tests"):
+                stack.append((entry.path, level + 1))
+    return hits
+
+
+def parse_conf(path):
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read(path, encoding="utf-8")
+    except (configparser.Error, OSError, UnicodeDecodeError):
+        return None
+    if not parser.has_section("options"):
+        return None
+    opts = parser["options"]
+    addons = [p.strip() for p in re.split(r"[,\n]", opts.get("addons_path", "")) if p.strip()]
+    return {"path": os.path.normpath(path), "addons_path": addons,
+            "db": {k: opts.get(k) for k in ("db_host", "db_port", "db_user", "db_name", "dbfilter") if opts.get(k)}}
+
+
+def cmd_find_odoo(args):
+    roots = workspace_roots(args.root)
+    servers, seen = [], set()
+    for start in roots:
+        for hit in find_files(start, {"odoo-bin"}, args.depth):
+            server = os.path.dirname(hit)
+            if norm(server) not in seen:
+                seen.add(norm(server))
+                servers.append({"odoo_bin": os.path.normpath(hit), "version": odoo_version(server)})
+    for exe in ("odoo", "odoo-bin"):
+        found = shutil.which(exe)
+        if found and norm(found) not in seen:
+            seen.add(norm(found))
+            servers.append({"odoo_bin": found, "version": None, "on_path": True})
+    confs, seen_conf = [], set()
+    candidates = [os.environ.get("ODOO_RC"), os.path.expanduser("~/.odoorc"), os.path.expanduser("~/.openerp_serverrc")]
+    for start in roots:
+        for sub in ("", "config", "conf", "etc", ".config"):
+            folder = os.path.join(start, sub)
+            if os.path.isdir(folder):
+                candidates += [os.path.join(folder, n) for n in sorted(os.listdir(folder))
+                               if n.endswith((".conf", ".cfg", "rc")) and os.path.isfile(os.path.join(folder, n))]
+    for c in candidates:
+        if not c or not os.path.isfile(c) or norm(c) in seen_conf:
+            continue
+        seen_conf.add(norm(c))
+        conf = parse_conf(c)
+        if conf:
+            if args.module_dir:
+                mod = norm(args.module_dir)
+                conf["covers_module_dir"] = any(norm(p) == mod or norm(p) == norm(os.path.dirname(mod)) for p in conf["addons_path"])
+            confs.append(conf)
+    hints = []
+    for start in roots:
+        for rel in HINT_FILES:
+            p = os.path.join(start, rel)
+            if os.path.isfile(p) and norm(p) not in {norm(h) for h in hints}:
+                hints.append(os.path.normpath(p))
+    print(json.dumps({"roots": [os.path.normpath(r) for r in dict.fromkeys(roots)], "servers": servers,
+                      "configs": confs, "project_files": hints}, indent=2))
+
+
+def cmd_exclude(args):
+    msg = ensure_excluded(args.path)
+    print(msg or f"nothing to do for {args.path}")
 
 
 def cmd_log_init(args):
     now = datetime.now()
     stamp = now.strftime("%Y-%m-%d_%H%M")
     pr = args.pr
+    for root in (args.log_root, args.security_root, args.work_root):
+        msg = ensure_excluded(root)
+        if msg:
+            print(msg, file=sys.stderr)
     path = unique(os.path.join(args.log_root, args.version, args.repo, args.module, pr, f"{stamp}_{slug(args.task)}.md"))
     title = args.title or f"{args.task} - {args.module} ({args.repo} {args.version}) - {pr}"
     text = read(TEMPLATE)
@@ -220,6 +1281,7 @@ def cmd_finding(args):
     if SEVERITY_RANK[sev] < SEVERITY_RANK[minimum]:
         print(f"below threshold ({sev} < {minimum}): not recorded")
         return
+    ensure_excluded(args.security_root)
     folder = os.path.join(args.security_root, args.version, args.repo, args.module)
     date = datetime.now().strftime("%Y-%m-%d")
     path = unique(os.path.join(folder, f"{date}_{args.pr}_{sev}_{slug(args.title)}.md"))
@@ -243,6 +1305,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--log-root", default="logs")
     parser.add_argument("--security-root", default="security")
+    parser.add_argument("--work-root", default="work")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def common(p, *names):
@@ -259,9 +1322,54 @@ def main():
     p.add_argument("--min-severity", default="medium")
     p.set_defaults(func=cmd_finding)
     p = sub.add_parser("find-checkout"); common(p, "github")
-    p.add_argument("--root", default="."); p.add_argument("--path"); p.add_argument("--fork-owner")
-    p.add_argument("--depth", type=int, default=3)
+    p.add_argument("--source-github"); p.add_argument("--fork"); p.add_argument("--fork-owner")
+    p.add_argument("--root", default="."); p.add_argument("--path")
+    p.add_argument("--depth", type=int, default=4); p.add_argument("--no-gh", action="store_true")
     p.set_defaults(func=cmd_find_checkout)
+    p = sub.add_parser("find-odoo")
+    p.add_argument("--root", default="."); p.add_argument("--depth", type=int, default=3); p.add_argument("--module-dir")
+    p.set_defaults(func=cmd_find_odoo)
+    p = sub.add_parser("exclude"); common(p, "path"); p.set_defaults(func=cmd_exclude)
+    p = sub.add_parser("config-show")
+    p.add_argument("--config"); p.add_argument("--root", default=".")
+    p.add_argument("--repo"); p.add_argument("--github"); p.add_argument("--module"); p.add_argument("--task")
+    p.add_argument("--version"); p.add_argument("--check", action="store_true")
+    p.set_defaults(func=cmd_config_show)
+    def tracker(name, func):
+        p = sub.add_parser(name)
+        p.add_argument("--config"); p.add_argument("--root", default=".")
+        p.add_argument("--tracker", help="OWNER/REPO, overrides tracker.github")
+        p.add_argument("--owner", help="project owner, overrides tracker.project_owner")
+        p.add_argument("--project", type=int, help="project number, overrides tracker.project")
+        p.set_defaults(func=func)
+        return p
+
+    tracker("tracker-check", cmd_tracker_check)
+    p = tracker("tracker-setup", cmd_tracker_setup)
+    p.add_argument("--create-title"); p.add_argument("--link", action="store_true")
+    p.add_argument("--stages", action="store_true"); p.add_argument("--view")
+    p = tracker("tracker-list", cmd_tracker_list); p.add_argument("--stage", action="append", choices=list(DEFAULT_STAGES))
+    p = tracker("tracker-issue", cmd_tracker_issue); p.add_argument("--issue", required=True)
+    p = tracker("tracker-create", cmd_tracker_create); p.add_argument("--title", required=True)
+    p.add_argument("--body"); p.add_argument("--body-file"); p.add_argument("--key")
+    p.add_argument("--stage", default="new", choices=list(DEFAULT_STAGES))
+    p.add_argument("--label", action="append", help="label to set; created when missing")
+    p.add_argument("--security", action="store_true", help="a security finding: adds tracker.security_label and implies --require-private")
+    p.add_argument("--require-private", action="store_true", help="refuse (exit 4) when the tracker repository is public")
+    p = tracker("tracker-move", cmd_tracker_move); p.add_argument("--issue", required=True)
+    p.add_argument("--stage", required=True, choices=list(DEFAULT_STAGES))
+    p = tracker("tracker-set-task", cmd_tracker_set_task); p.add_argument("--issue", required=True)
+    p.add_argument("--set", action="append", metavar="KEY=VALUE")
+    p = tracker("tracker-comment", cmd_tracker_comment); p.add_argument("--issue", required=True)
+    p.add_argument("--body"); p.add_argument("--body-file"); p.add_argument("--run", action="store_true")
+    p = tracker("tracker-sync", cmd_tracker_sync); p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("orchestrator-lock"); p.add_argument("action", choices=["acquire", "update", "release", "status"])
+    p.add_argument("--issue"); p.add_argument("--timeout-hours", type=float, default=6)
+    p.set_defaults(func=cmd_orchestrator_lock)
+    p = sub.add_parser("scan-workspace")
+    p.add_argument("--root", default="."); p.add_argument("--depth", type=int, default=4)
+    p.add_argument("--modules", action="store_true"); p.add_argument("--no-gh", action="store_true")
+    p.set_defaults(func=cmd_scan_workspace)
 
     args = parser.parse_args()
     args.func(args)

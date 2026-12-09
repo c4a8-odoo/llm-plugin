@@ -1,6 +1,6 @@
 ---
 name: odoo-commit-porting
-description: Port commits or whole pull requests of an OCA/Odoo module between version branches (forward-port an 18.0 fix to 19.0, backport a 19.0 fix to 18.0, port to the next version 20.0) with oca-port (mandatory, no hand cherry-picks), adapt them to the target API, and open the port PR (the OCA bot bumps the version on merge). Use whenever the user asks to forward-port, backport, cherry-pick, 'apply this fix to 19.0 too', or an automation checks which merged PRs are missing on newer branches. Follows odoo-task-core and ends with odoo-security-review.
+description: Port commits or whole pull requests of an OCA/Odoo module between version branches (in an OCA repository, from OCA into a company fork, or in an own addons repository, standalone or as a submodule of a dev workspace) (forward-port an 18.0 fix to 19.0, backport a 19.0 fix to 18.0, port to the next version 20.0) with oca-port (mandatory, no hand cherry-picks), adapt them to the target API, and open the port PR (the OCA bot bumps the version on merge). Use whenever the user asks to forward-port, backport, cherry-pick, 'apply this fix to 19.0 too', or an automation checks which merged PRs are missing on newer branches. Follows odoo-task-core and ends with odoo-security-review.
 ---
 
 # Odoo commit porting
@@ -41,7 +41,7 @@ version differs.
 Run discovery first, whatever the arguments. It is read-only:
 
 ```bash
-oca-port UPSTREAM/SRC UPSTREAM/TGT MOD --upstream-org OWNER --repo-name REPO --fetch --verbose --output json
+oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO --fetch --verbose --output json
 ```
 
 Save the JSON in the log folder as `<stamp>_oca-port-discovery.json`. Its `results` list, in merge
@@ -49,11 +49,11 @@ order, the source PRs (and orphan commits) touching the module whose commits the
 `{"process": "migrate", ...}` means the module does not exist on the target: that is a migration,
 hand over to `odoo-module-migration` and stop with status `skipped`.
 
-- `commits=pr:<n>`: confirm with `gh pr view n --json state,mergedAt,title,commits` that the PR is
+- `commits=pr:<n>`: confirm with `gh pr view n --repo <source_github> --json state,mergedAt,title,commits` that the PR is
   merged (an unmerged fix may still change). If PR `n` is **not** in the discovery output,
   oca-port considers it already ported or blacklisted: status `skipped`, with the evidence (the
   matching target commit, or the blacklist entry and its reason).
-- `commits=<sha,...>`: map each SHA to its PR (`gh api repos/OWNER/REPO/commits/<sha>/pulls`) and
+- `commits=<sha,...>`: map each SHA to its PR (`gh api repos/SRC_OWNER/SRC_REPO/commits/<sha>/pulls`) and
   port that PR. oca-port ports PRs as a whole, so if the caller wants only part of a PR, say so in
   the plan and ask (plan) or log `blocked` (draft/full). Refuse (log `blocked`) if a commit touches
   modules other than `module` unless the caller named them in `module` too.
@@ -100,15 +100,18 @@ not); PR title and body.
    conflicts you resolved in its body (`Conflicts resolved in: <files>`).
 6. Leave the manifest `version` at the target branch's current value: the OCA bot bumps it on
    merge (`ocabot merge patch|minor`). If a source commit bumped the version, the conflict
-   resolution keeps the target's version string. Name the bump size in the PR body. Only a port
+   resolution keeps the target's version string. Name the bump size in the PR body. In a repository
+   without the merge bot, follow its habit (`odoo-task-core/references/oca-conventions.md`,
+   "Repositories without the merge bot"). Only a port
    that ships `migrations/<version>/` scripts sets the version by hand (then merge `nobump`).
-7. `pre-commit run -a`; commit its fixes as `[IMP] <module>: pre-commit auto fixes` if any. Tests
-   if an Odoo of the target version is available.
-8. Push to the fork; PR titled with the **original tag and summary**, prefixed with the target:
+7. `pre-commit run -a`; commit its fixes as `[IMP] <module>: pre-commit auto fixes` if any. Run the
+   module tests with the workspace's Odoo of the target version (odoo-task-core section 6.3).
+   In a submodule checkout, record the `head` it was on before oca-port switched it.
+8. Push to `fork` (odoo-task-core 6.4); PR in `github`, titled with the **original tag and summary**, prefixed with the target:
    `[19.0][FIX] partner_firstname: keep lastname on company conversion`. Body:
 
    ```markdown
-   Forward-port of #<source pr> (<source version>) to <target>, made with oca-port.   # or Backport of ...
+   Forward-port of <source pr: #n, or owner/repo#n when source_github differs> (<source version>) to <target>, made with oca-port.   # or Backport of ...
 
    <original PR description, shortened>
 
@@ -118,7 +121,7 @@ not); PR title and body.
    ```
 
    Draft PR in draft mode; ready PR in full mode. A draft PR never contains `@` mentions
-   (odoo-task-core section 6). In full mode also comment on the source PR:
+   (odoo-task-core section 6). In full mode also comment on the source PR, only when it lives in `github`:
    "Forward-ported to <target> in #<n>" (one line, no more).
 
 9. Several PRs to port for the same module: one port PR per source PR unless they are

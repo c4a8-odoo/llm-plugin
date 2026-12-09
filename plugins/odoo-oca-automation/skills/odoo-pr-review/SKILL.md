@@ -55,6 +55,8 @@ review with four precise comments beats one with forty.
    `Assisted-by: <assistant>`. A `Co-Authored-By:` line for a human co-author is fine.
 4. **Manifest and metadata**: `odoo-task-core/references/oca-conventions.md`. A missing version
    bump is **not** a finding: the OCA bot bumps at merge time (`ocabot merge patch|minor|major|nobump`).
+   In a repository without the merge bot, the repository's own habit decides
+   (`oca-conventions.md`, "Repositories without the merge bot").
    State the bump size you recommend in the review summary; ask for a manual bump to be dropped
    unless migration scripts need the new folder name. Check `depends`, `external_dependencies`,
    `installable`, `development_status`, `maintainers`, `assets`.
@@ -64,6 +66,8 @@ review with four precise comments beats one with forty.
    `pre-commit run -a`, never a list of the individual hook complaints. Runboat missing or
    failed to build: say so and why (usually a dependency not on the branch), unless the only
    cause is a temporary dependency on an unmerged PR, which is never mentioned
+   (with `runboat_check: false` in the project configuration, odoo-task-core 2a, a missing
+   runboat build is not mentioned at all)
    (`odoo-task-core/references/pr-review-frame.md` 9.2). Codecov drop: nit,
    and only when the PR adds untested code.
 6. **Coding style beyond pre-commit**: license header, file and XML id naming, one model per
@@ -87,9 +91,7 @@ review with four precise comments beats one with forty.
    the source version (from the PR's history, 9.7 step 1; for example a missing license
    header, a test without tags, an outdated
    README fragment) is not commented on: sort it with
-   `odoo-task-core/references/pr-review-frame.md` 9.7 and track it as a task under
-   `tasks/<source_version>/<repo>/<module>/`. Standalone, this skill then asks the fix-PR
-   question itself (9.7 step 5); in a combined run the code review asks it once for both.
+   `odoo-task-core/references/pr-review-frame.md` 9.7 and track it as a tracker issue in New (9.7 step 4).
 
 Each finding that stays in the review becomes one inline comment with a severity prefix
 (`blocker:`, `should:`, `nit:`),
@@ -105,9 +107,9 @@ reviewer's preference.
 
 Read every commit message in full (`messageHeadline` + `messageBody`) for all commits of the
 PR, then drop the ones oca-port copied from the source branch. A commit is such a copy when a
-commit with the same author, author date and subject exists on `<upstream>/<source branch>`
+commit with the same author, author date and subject exists on `<SOURCE>/<source branch>`
 (for a `[MIG]` PR the source version read from its history, pr-review-frame 9.7 step 1)
-(`git log <upstream>/<source> --format='%an|%aI|%s' -- <module>`; compare dates as instants,
+(`git log <SOURCE>/<source> --format='%an|%aI|%s' -- <module>`; compare dates as instants,
 since GitHub reports UTC and `%aI` keeps the author's offset); in a `[MIG]` PR that is
 the history before the pre-commit commit, in a port PR the source commits before the
 adaptation commits. Everything else (pre-commit, `[MIG]`, adaptation, fix-up and any

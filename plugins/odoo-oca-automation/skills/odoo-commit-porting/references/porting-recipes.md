@@ -1,7 +1,11 @@
 # Porting recipes (oca-port)
 
-`SRC`/`TGT` versions, `MOD` module, `OWNER/REPO` upstream, `FORK` fork owner, `CHECKOUT` the local
-checkout and `UPSTREAM` its remote for `OWNER/REPO`, both from `find-checkout` (odoo-task-core section 6).
+`SRC`/`TGT` versions, `MOD` module, `OWNER/REPO` the `github` slug (where the port PR goes),
+`SRC_OWNER/SRC_REPO` the `source_github` slug (where the source PRs live; default `OWNER/REPO`),
+`CHECKOUT` the local checkout and `UPSTREAM`, `SOURCE`, `FORK_REMOTE` its remotes for `github`,
+`source_github` and `fork`, all from `find-checkout` (odoo-task-core section 6; run the commands
+in `missing_remotes` first). `WORK` is `work_root`, `HEAD_REF` is `FORK_OWNER:BRANCH` for a fork
+and `BRANCH` when `fork` is `github` itself.
 `BRANCH` is the destination branch, `TGT-port-MOD-pr<N>`.
 
 All ports go through oca-port. Behaviour described here was checked against oca-port 0.25
@@ -17,21 +21,22 @@ export GITHUB_TOKEN="$(gh auth token)"                         # avoids GitHub A
 cd CHECKOUT
 git status --short                                             # must be empty: oca-port refuses a dirty tree
 # dirty checkout: work in a worktree instead (detached, oca-port creates the branch)
-#   git -C CHECKOUT worktree add --detach CHECKOUT/../REPO-TGT-port-MOD-pr<N> UPSTREAM/TGT
-git fetch UPSTREAM SRC TGT
+#   git -C CHECKOUT worktree add --detach WORK/REPO-TGT-port-MOD-pr<N> UPSTREAM/TGT
+git fetch SOURCE SRC && git fetch UPSTREAM TGT
 ```
 
-Common options: `--upstream-org OWNER` (default `OCA`; set it for non-OCA upstreams),
-`--repo-name REPO` (when it cannot be read from the remote URL), `--source-version` /
+Common options: `--upstream-org SRC_OWNER` (default `OCA`; set it for non-OCA sources),
+`--repo-name SRC_REPO` (always pass it: a fork remote such as `module-oca-REPO` does not carry
+the original name), `--source-version` /
 `--target-version` (when a ref is not named after the version, e.g. resuming on `BRANCH`).
 
 ## Finding unported work (read-only)
 
 ```bash
-oca-port UPSTREAM/SRC UPSTREAM/TGT MOD --upstream-org OWNER --fetch --verbose --output json \
+oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO --fetch --verbose --output json \
   > LOGDIR/<stamp>_oca-port-discovery.json
 # human-readable variant, same content:
-oca-port UPSTREAM/SRC UPSTREAM/TGT MOD --upstream-org OWNER --verbose --non-interactive
+oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO --verbose --non-interactive
 echo $?   # 0 nothing to port, 110 PRs/commits to port, 100 module not on TGT (migration)
 ```
 
@@ -42,7 +47,7 @@ empty number. An empty object means nothing to port. The human-readable run also
 "satellite" PRs (they touch other modules alongside MOD); this task does not port them, mention
 them in **Follow-ups**.
 
-The PR a single commit came from: `gh api "repos/OWNER/REPO/commits/<sha>/pulls" --jq '.[].number'`.
+The PR a single commit came from: `gh api "repos/SRC_OWNER/SRC_REPO/commits/<sha>/pulls" --jq '.[].number'`.
 
 ## Porting one PR
 
@@ -62,7 +67,7 @@ Build the answers from the discovery order. Example: discovery lists #101, #105,
 is #105:
 
 ```bash
-printf 'N\nN\ny\n' | oca-port UPSTREAM/SRC UPSTREAM/TGT MOD --upstream-org OWNER \
+printf 'N\nN\ny\n' | oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO \
   --destination BRANCH --verbose 2>&1 | tee LOGDIR/<stamp>_oca-port-run.log
 ```
 
@@ -95,7 +100,7 @@ Then resume with oca-port, using `BRANCH` as the target, so it detects what is a
 and ports the rest of the PR:
 
 ```bash
-printf 'y\n' | oca-port UPSTREAM/SRC BRANCH MOD --upstream-org OWNER \
+printf 'y\n' | oca-port SOURCE/SRC BRANCH MOD --upstream-org SRC_OWNER --repo-name SRC_REPO \
   --source-version SRC --target-version TGT --verbose
 ```
 
@@ -106,7 +111,7 @@ PR. If oca-port asks `Branch BRANCH already exists, recreate it ...?`, the answe
 ## Verifying the port
 
 ```bash
-oca-port UPSTREAM/SRC BRANCH MOD --upstream-org OWNER --source-version SRC --target-version TGT \
+oca-port SOURCE/SRC BRANCH MOD --upstream-org SRC_OWNER --repo-name SRC_REPO --source-version SRC --target-version TGT \
   --output json
 ```
 
@@ -131,7 +136,7 @@ and the run is allowed to record that (full mode, or the caller asked for it). o
 
 ```bash
 printf 'N\ny\n<reason, e.g. fixed differently on TGT by #130>\n' | \
-  oca-port UPSTREAM/SRC UPSTREAM/TGT MOD --upstream-org OWNER --destination BRANCH
+  oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO --destination BRANCH
 ```
 
 (prefix `N\nN\n` per PR listed before it). The blacklist commit goes in a PR like a port; title
@@ -173,9 +178,9 @@ mention this in the plan.
 oca-port's own PR (title `[TGT][FW] ...`) is not used: push and open it per the run mode.
 
 ```bash
-git push -u fork BRANCH
-gh pr create --repo OWNER/REPO --base TGT --head FORK:BRANCH \
+git push -u FORK_REMOTE BRANCH
+gh pr create --repo OWNER/REPO --base TGT --head HEAD_REF \
   --title "[TGT][FIX] MOD: <original summary>" --body-file pr-body.md --draft   # drop --draft in full mode
-# full mode only
+# full mode only, and only when SRC_OWNER/SRC_REPO is OWNER/REPO (public actions stay in github)
 gh pr comment <N> --repo OWNER/REPO --body "Forward-ported to TGT in #<new pr>"
 ```

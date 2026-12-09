@@ -41,6 +41,8 @@ In Claude Code:
 
 | Skill | What it does |
 |---|---|
+| `odoo-config` | Creates or updates `.odoo-automation.yml` in the working repository: tracker repository and project board, scope (repos, modules, versions, tasks), where PRs go and branches are pushed, version aliases, default mode and review policy, and how the workspace runs Odoo tests. Scans the workspace and submodules to propose the values. |
+| `odoo-orchestrator` | Works the tracker project one issue at a time: runs the topmost AI Queue issue with its task block and the human feedback, reports the result on the issue and hands it to Human Review. |
 | `odoo-task-core` | Shared contract read first by every other skill: arguments, run modes, task log layout, OCA conventions, shared PR-review frame, mandatory closing security review. |
 | `odoo-pr-review` | Structural PR review: commit messages and PR title, one change per commit/PR, manifest, CI pipeline, style beyond pre-commit, README fragments. |
 | `odoo-code-review` | Functional PR review: does the change work, ORM/API correctness, access rights, migration scripts, meaningful tests, fit with the OCA ecosystem. |
@@ -53,25 +55,32 @@ A plain "review this PR" runs `odoo-pr-review` first, then `odoo-code-review` on
 the same head SHA, with a single security review at the end.
 
 In a `[MIG]` review, only findings that concern the new version go into the
-review. Issues the module already has on the source version are tracked as tasks
-under `tasks/` instead, and after the review you are asked which of them should
-get a fix PR on the source version (opened with `odoo-module-improvement`,
-referencing the migration PR).
+review. Issues the module already has on the source version become tracker
+issues in **New** instead, each with a task block that runs the fix on the
+source version (`odoo-module-improvement`, referencing the migration PR) once a
+human queues it.
 
 ### Arguments
 
-Skills take `key=value` arguments. There is **no configuration file** and nothing
-is inferred: the caller passes everything explicitly.
+Skills take `key=value` arguments. What the caller leaves out comes from the
+optional project configuration (below); nothing else is inferred.
 
-- Task inputs: `mode`, `version`, `repo`, `github` (default `OCA/<repo>`), `module`,
-  `pr`, `source_version`, `commits` (`sha,sha` or `pr:<n>`), `issue`, `task`,
-  `task_file` (a tracked task to implement), `related_pr` (PR to reference),
-  `workdir` (default `work/<repo>`; an existing checkout of the repo in the
-  workspace is reused first, or a worktree of it when it has uncommitted files).
-- Policy inputs (safe defaults): `fork_owner` (authenticated `gh` user),
+- Task inputs: `mode`, `version`, `repo`, `github` (repository of the PR; default
+  `OCA/<repo>`, may be a company fork or an own repository), `module`, `pr`,
+  `source_version`, `source_github` (where the history to migrate or port comes
+  from; default `github`), `commits` (`sha,sha` or `pr:<n>`), `issue`, `task`,
+  `tracker_issue` (the tracker issue a run works on), `related_pr` (PR to reference),
+  `migration_issue`, `workdir` (an existing checkout of the repo in the workspace,
+  submodules included, is reused first, or a worktree of it when it has
+  uncommitted files; new clones go to `work/<repo>`).
+- Policy inputs (safe defaults): `fork` (repository to push branches to; equal
+  to `github` to open PRs inside the repository itself), `fork_owner`
+  (authenticated `gh` user), `odoo_config`,
   `allow_approve` (`false`), `allow_request_changes` (`false`),
   `block_full_on_severity` (`high`), `security_min_severity` (`medium`),
-  `log_root` (`logs`), `security_root` (`security`), `tasks_root` (`tasks`).
+  `log_root` (`logs`), `security_root` (`security`),
+  `work_root` (`work`). Roots inside a git checkout are added to its
+  `.git/info/exclude`, so they never show in its `git status`.
 
 Each skill names its required inputs; a missing one is asked for once
 (interactive) or ends the run as `blocked` (non-interactive).
@@ -80,6 +89,77 @@ Example:
 
 ```
 /odoo-oca-automation:odoo-code-review mode=draft version=19.0 repo=partner-contact pr=1234
+```
+
+### Project configuration
+
+`/odoo-oca-automation:odoo-config` writes `.odoo-automation.yml` at the root of
+the working repository (the outermost superproject in a dev workspace), after
+scanning its checkouts and Odoo setup and asking what it cannot decide. Every
+task reads it through `odoo-task-core` (`automation.py config-show`):
+
+- explicit arguments > scope entry > `defaults` > built-in defaults;
+- with a `scope` key, automations only touch the listed repositories, modules,
+  versions and task types (non-interactive runs outside it end as `skipped`;
+  interactive ones ask once);
+- `versions` defines aliases, so `version=next source_version=current` works;
+- `workspace` holds `odoo_bin`, `odoo_config`, `test_database`, `test_args`,
+  `commit_rules`, `pr_template` and `notes`; never secrets.
+
+The format, with every key explained:
+`skills/odoo-config/assets/odoo-automation.template.yml`.
+
+### Tracker and orchestrator
+
+Work that waits for a human or for the AI lives as issues in a tracker repository
+(`tracker` in the configuration), staged on a GitHub project:
+
+```
+New ──human──▶ AI Queue ──orchestrator──▶ AI Working ──run ends──▶ Human Review
+ ▲                ▲                                                    │
+ │                └──────────────── human: feedback, next step ────────┤
+ issues from people and task skills                human: no more work ▼
+                                                                      Done
+```
+
+- Every issue starts in **New**. A human reviews it, comments, adjusts its task
+  block (skill, arguments, mode) and moves it to **AI Queue**.
+- `/odoo-oca-automation:odoo-orchestrator` takes the topmost **AI Queue** item,
+  moves it to **AI Working**, runs the task skill with the human comments since
+  the last run, posts a run report (result links, questions, proposed next step)
+  and moves it to **Human Review**. One issue at a time, guarded by a local
+  lock; `runs=all` keeps going until the queue is empty.
+- In **Human Review** the human answers or reviews the result (branch, draft PR,
+  pending review, plan) and moves the issue back to **AI Queue** for the next
+  step or to **Done**. The AI never moves anything to Done and never raises the
+  mode above `draft` on its own.
+- Task skills create issues for work they find but must not do in the same
+  run, such as the source-version issues of a migration review.
+- Security findings become issues labelled `security` only when the tracker
+  repository is private or internal; with a public tracker they stay local.
+
+### Workspaces
+
+The skills work in a plain clone of one repository and in a dev workspace that
+holds the Odoo server, enterprise and addons repositories as (nested) git
+submodules, with its own Odoo config, launch files and scripts. In such a
+workspace they reuse what is there:
+
+- `find-checkout` finds the module's repository among all submodules, also when
+  its remote is a company fork under another name (`acme/module-oca-crm` for
+  `OCA/crm`), and prints the remote to add when one is missing.
+- `find-odoo` finds `odoo-bin`, its version, the Odoo config with its
+  `addons_path`, and the project files (launch/task/settings, compose files,
+  README) whose database and test conventions the skills then follow.
+- PRs can go to the OCA repository (`github=OCA/crm`, push to your fork) or into
+  a company fork (`github=acme/module-oca-crm fork=acme/module-oca-crm
+  source_github=OCA/crm`). Comments, claims and reviews only ever happen in
+  `github`.
+
+Example, migrating a module inside a company fork from a dev workspace:
+
+```
+/odoo-oca-automation:odoo-module-migration mode=draft source_version=18.0 version=19.0 repo=crm github=acme/module-oca-crm fork=acme/module-oca-crm module=crm_lead_code
 ```
 
 ### Modes
@@ -96,15 +176,16 @@ Example:
   (`<pr>` is `pr-<n>`, `local-<branch>` or `no-pr`).
 - Security report next to the task log; findings at or above
   `security_min_severity` under `security/<version>/<repo>/<module>/`.
-- Migration reviews: source-version issues as one file each plus an `index.md`
-  under `tasks/<source_version>/<repo>/<module>/`.
+- Migration reviews: source-version issues as tracker issues in New.
 - Helper: `skills/odoo-task-core/scripts/automation.py` (`log-init`,
-  `log-finish`, `log-move`, `finding`; Python 3 standard library only) with an
-  `automation.ps1` wrapper for PowerShell.
+  `log-finish`, `log-move`, `finding`, `find-checkout`, `find-odoo`, `exclude`,
+  `config-show`, `scan-workspace`;
+  Python 3 standard library only) with an `automation.ps1` wrapper for PowerShell.
 
 Commits created with AI help carry an `Assisted-by:` trailer, not
 `Co-Authored-By:`. The manifest version is not bumped in PRs; the OCA bot bumps it
-on merge (`ocabot merge patch|minor|major|nobump`).
+on merge (`ocabot merge patch|minor|major|nobump`). Repositories without the bot
+follow their own habit, read from their merged PRs.
 
 ## Releasing changes
 

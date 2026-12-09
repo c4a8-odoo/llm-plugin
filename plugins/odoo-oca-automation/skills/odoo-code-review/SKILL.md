@@ -44,7 +44,7 @@ at a functional problem, and comment on the cause, not on the red job.
    listed in the module's README or `gh search code`) for `_inherit` of the models, calls of
    the renamed or changed methods, `inherit_id` of the changed views, `ref=` of the changed
    XML ids. A change that is right for this module and breaks three others is not right.
-4. Fetch the head (`git fetch <upstream_remote> pull/N/head:pr-N` in the checkout found by `find-checkout`, odoo-task-core section 6) and read the surrounding code, not only
+4. Fetch the head (`git fetch UPSTREAM pull/N/head:pr-N` in the checkout found by `find-checkout`, odoo-task-core section 6) and read the surrounding code, not only
    the diff; the bug is often in the lines the diff did not touch. Read the whole module for
    `[MIG]` and `[ADD]`.
 
@@ -124,8 +124,8 @@ writing it. The source version is the version the migration started from, read f
 manifest of the last oca-port history commit in the PR (9.7 step 1). A finding that exists the
 same way on that version (wrong `@api.depends`,
 missing company filter, missing access rule, a test that asserts nothing) is **not** commented
-on in the migration PR. It is written as a task under `tasks/<source_version>/<repo>/<module>/`
-and, after the review, the user is asked whether to open a fix PR on the source version for it.
+on in the migration PR. It becomes a tracker issue in New for a fix on the source version (pr-review-frame 9.7),
+which a human queues for the orchestrator when it is worth fixing.
 The review keeps only what the migration introduced or what is wrong on the new version alone;
 the items of 3a always belong there.
 
@@ -177,9 +177,9 @@ when either skill found a blocker.
 the automation could do (for example "tests missing": offer `task="add tests for ..."`), and
 `odoo-pr-review` when it did not run in the same session.
 
-For a `[MIG]` PR with tracked source-version tasks, finish with the fix-PR question and open
-the chosen PRs as described in `odoo-task-core/references/pr-review-frame.md` 9.7 steps 5 and
-6 (in a combined run this happens once, here, for the tasks of both skills).
+For a `[MIG]` PR with source-version issues, name the tracker issues created
+(`odoo-task-core/references/pr-review-frame.md` 9.7 steps 4 and 5) in the final message; fix PRs
+are opened later, from the queue, after a human approved them.
 
 ## 6. Hand-off to the security review
 

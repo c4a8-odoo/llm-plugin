@@ -84,6 +84,21 @@ Exceptions where the PR sets the version itself:
 When a major or minor change renames or removes fields/models, add
 `migrations/<new version>/pre-migrate.py` / `post-migrate.py` using `openupgradelib` helpers.
 
+### Repositories without the merge bot
+
+The rules above hold where the OCA merge bot runs: every `OCA/*` repository, and any other
+repository whose merged PRs show `ocabot merge` comments or the bot's post-merge commits
+(`git log UPSTREAM/<version> --author=OCA-git-bot` or `[BOT] post-merge updates`). The
+project configuration states it with `merge_bot` (odoo-task-core 2a); without it, check as
+described. Company forks
+and own addons repositories often have no bot. There, follow the repository's habit, read from
+its last merged PRs that change a module (`gh pr list --repo <github> --state merged --limit 10
+--json number,title,files`): when they edit `__manifest__.py` `version`, the PR bumps the version
+itself by the size in the table (and a missing bump is then a normal review remark); when they do
+not, leave it untouched as above. State the bump size in the PR body or review summary in both
+cases, without the `ocabot` command where there is no bot. `[MIG]` PRs set `<target>.1.0.0`
+everywhere.
+
 ## Commit messages
 
 ```
@@ -195,9 +210,12 @@ patch` without the slash, or "merge bump: patch".
 
 ## Branches and repositories
 
-- Version branches `12.0` ... `20.0` are protected; work happens on fork branches and PRs.
+- Version branches `12.0` ... `20.0` are protected; work happens on fork branches and PRs. In a
+  company fork or own repository where PRs are opened inside the repository itself
+  (`fork` = `github`, odoo-task-core 6.4), work happens on feature branches of that repository.
 - Each OCA repo has a pinned "Migration to version X.0" issue listing modules; claim a module
-  there before migrating (full mode may comment; draft mode only notes it in the log).
+  there before migrating (full mode may comment; draft mode only notes it in the log). Other
+  repositories may track migrations elsewhere (`migration_issue`) or not at all.
 - `oca-port` (pip package) is mandatory for migrations, for porting commits/PRs between branches
   and for finding what is not yet ported; no hand cherry-picks or `format-patch` copies.
   `oca-gen-addon-readme` regenerates README.rst.
