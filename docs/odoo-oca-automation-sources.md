@@ -44,3 +44,8 @@ checked.
   "Squash rules" section (own fix-ups, bot commits, Weblate commits per translator and
   language, reordering caveat). Checked 2026-12-03, page as edited 2023-10-21.
 - `https://odoo-community.org/page/contributing`
+
+## Test review checklist (`odoo-test-review/references/test-checklist.md`)
+
+Distilled from OCA maintainer reviews of 19.0 pull requests; the evidence per rule, the
+collection method and how to refresh it are in `docs/odoo-test-review-sources.md`.

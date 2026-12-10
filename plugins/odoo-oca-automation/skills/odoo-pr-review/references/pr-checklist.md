@@ -62,7 +62,7 @@ on this list; they belong to `odoo-code-review/references/review-checklist.md`.
 | View syntax of the target version (no `attrs`/`states` in 17+, `<list>` not `<tree>` in 18+, `t-out` not `t-raw` in 15+, `t-esc` deprecated from 15) | B (install breaks) |
 | JS files as ES modules (`/** @odoo-module **/` header and `*.esm.js` name in 15-17; header removed in 18+), no legacy `odoo.define` in 17+; assets globbed per module path, no third-party CDN URLs | S (B in 17+ for legacy define) |
 | Tests under `tests/` with `__init__.py` imports; `TransactionCase`/`HttpCase` with `setUpClass`, `tracking_disable`, no `cr.commit`, no sleep; tours and `HttpCase` tagged `post_install -at_install` | S |
-| Tests do not depend on demo data of undeclared modules | S |
+| Tests do not depend on demo data of undeclared modules; from 19.0 on, on no demo data at all (not loaded by default, not in OCA CI). The full test checks are `odoo-test-review/references/test-checklist.md` | S (B from 19.0) |
 | No commented-out code, debugging leftovers (`pdb`, `print`, `console.log`), or unrelated whitespace churn | N |
 | No `# noqa`, `# pylint: disable` or pre-commit `exclude` added without a one-line reason | S |
 

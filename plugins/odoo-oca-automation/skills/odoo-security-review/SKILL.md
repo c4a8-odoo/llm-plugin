@@ -18,8 +18,11 @@ or opens issues anywhere but in that private tracker.
 - At the end of every odoo-* task, on the module as it exists after that task (the PR head for
   a PR or code review, the working tree for a migration/port/improvement). The parent task passes
   `version`, `repo`, `module`, `pr`, `workdir` and, when available, the diff of what the parent
-  task changed or reviewed. When `odoo-pr-review` and `odoo-code-review` run back to back on the
-  same PR head, run once, after the code review; the PR review's log points at the same report.
+  task changed or reviewed. When `odoo-pr-review`, `odoo-code-review` and `odoo-test-review` (any
+  two or all three) run back to back on the
+  same PR head, run once, after the last of them; the other logs point at the same report.
+  The orchestrator's self-review of a PR an implementation task just produced (task-core
+  `references/pr-review-frame.md` 9.8) runs none: the task's own report covers that head.
 - Standalone, when a user asks for it. Then check the required inputs (`version`, `repo`, `module`;
   task-core section 4) and create your own task log (`task=security-review`) before doing the review.
 

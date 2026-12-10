@@ -131,7 +131,8 @@ of your own user from an earlier run, either submit it (full) or delete and recr
 - Do not comment on formatting pre-commit enforces, and do not repeat an existing comment; reply
   to it instead if you add information.
 - The summary body states the overall verdict and what remains to be done, in three to six lines
-  (for PR reviews it is the TL;DR part 2 from `odoo-pr-review` / `odoo-code-review`, see
+  (for PR reviews it is the TL;DR part 2 from `odoo-pr-review` / `odoo-code-review` /
+  `odoo-test-review`, see
   `pr-review-frame.md`). Anything tied to a file and line is an inline comment, not a summary
   paragraph.
 - Findings without a line in the diff (commit messages, missing CI job, PR body) go into the
@@ -154,5 +155,12 @@ gh api --method POST repos/OWNER/REPO/pulls/N/reviews --input merged.json -f eve
 The stored file is the bare JSON array of comment objects (`path`, `line`, `side`, `body`),
 nothing else. The body of the merged review is the combined TL;DR part 2: the code review's
 status line, the structural blockers, the bump size.
+
+When `odoo-test-review` runs as well, it is the last skill (`pr-review-frame.md` 9.5, "With
+the test review"): the code review stores the merged array as
+`<stamp>_code-review-comments.json` instead of posting, and the test review merges that file
+into its own payload the same way (`--slurpfile prev "$LOG/<stamp>_code-review-comments.json"
+'.comments += $prev[0]'`) before creating or submitting the one review. Its body adds the test
+blockers after the structural ones.
 - Never include anything from the local security review beyond what is directly visible in the
   diff and safe to state publicly (for example "missing access rule" is fine; an exploit path is not).

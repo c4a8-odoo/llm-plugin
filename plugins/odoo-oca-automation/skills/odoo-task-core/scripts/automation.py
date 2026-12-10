@@ -346,7 +346,7 @@ def ensure_excluded(path):
 
 # ----------------------------------------------------------------- project configuration
 CONFIG_NAMES = (".odoo-automation.yml", ".odoo-automation.yaml")
-TASKS = ("pr-review", "code-review", "module-migration", "commit-porting", "module-improvement")
+TASKS = ("pr-review", "code-review", "test-review", "module-migration", "commit-porting", "module-improvement")
 MODES = ("plan", "draft", "full")
 BUILTIN_DEFAULTS = {
     "mode": "plan", "github_org": "OCA", "fork": "", "fork_owner": "", "log_root": "logs",
@@ -1187,7 +1187,7 @@ PR_URL_RE = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)/?$"
 PR_REF_RE = re.compile(r"^([\w.-]+)/([\w.-]+)#(\d+)$")
 
 
-REVIEW_ORIGINS = ("pr-review", "code-review")
+REVIEW_ORIGINS = ("pr-review", "code-review", "test-review")
 
 
 def pr_url(value, strict=True):
@@ -1895,7 +1895,7 @@ def main():
                         "existing tracker label that fits; created when missing")
     p.add_argument("--origin", choices=ORIGINS, help="task run that found the work: adds origin:<task>")
     p.add_argument("--pr", help="the existing PR the work was found in (URL or OWNER/REPO#N): linked in the body and as "
-                                "related_pr of the task block; required for --origin pr-review/code-review")
+                                "related_pr of the task block; required for --origin pr-review/code-review/test-review")
     p.add_argument("--severity", help="severity of the finding (blocker/should/nit, critical/high/medium/low): adds severity:<level>")
     p.add_argument("--security", action="store_true", help="a security finding: adds tracker.security_label and implies --require-private")
     p.add_argument("--require-private", action="store_true", help="refuse (exit 4) when the tracker repository is public")

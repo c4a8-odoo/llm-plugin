@@ -117,7 +117,13 @@ Apply `version-changes.md` for every version step. Always:
 - Grep for removed APIs listed per version and fix each occurrence.
 - Views: run the version-specific view rules (attrs/states, tree/list, t-esc).
 - JS/OWL: check `static/src` against the target web client.
-- Tests: adjust imports and APIs; add `tracking_disable` if missing.
+- Tests: adjust imports and APIs; add `tracking_disable` if missing. Never remove a test, a
+  test method or the test data of the source version, and never change an expected value to
+  make a test pass: a changed result is a migration bug to fix in the code (or, when the target
+  version changes the numbers legitimately, adapt the test data so the same values come out).
+  Replace demo data references by records created in the test (19.0 does not load demo data
+  by default). Keep the test diff to API changes (`odoo-test-review/references/test-checklist.md`
+  section 7).
 - `readme/CONTRIBUTORS.rst`: add the migrator with the version in brackets, e.g.
   `* Jane Doe <jane@example.com> (migration to TGT)`.
 - `readme/HISTORY.rst`: only if the repo uses it.

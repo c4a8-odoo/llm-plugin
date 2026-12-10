@@ -1,6 +1,7 @@
 # Pull request review frame
 
-Shared procedure for `odoo-pr-review` (structure) and `odoo-code-review` (function). Both skills
+Shared procedure for `odoo-pr-review` (structure), `odoo-code-review` (function) and
+`odoo-test-review` (tests). All three skills
 run inside this frame and add only their own checklist and TL;DR wording. Section numbers below
 are referenced from the skills as "task-core section 9".
 
@@ -50,7 +51,7 @@ Every review output (the plan file, the task log, the final message to the user)
 ten lines at most in total, and it is written for someone who reads nothing else.
 
 **Part 1: PR status.** Three to five lines. The skill says which word opens it (`**Structure:**`
-for the PR review, `**Status:**` for the code review), followed by the verdict (ready / needs
+for the PR review, `**Status:**` for the code review, `**Tests:**` for the test review), followed by the verdict (ready / needs
 changes / needs discussion / blocked), one sentence on what the PR does, the recommended merge
 bump (`patch`, `minor`, `major`, `nobump`), then only what needs attention: blockers, open
 questions, risks. Do **not** list what passed; that belongs in the detailed sections below.
@@ -77,8 +78,9 @@ rebase or claim on the maintainer's behalf. Name the bump as `ocabot merge patch
 in backticks) or simply "merge bump: patch".
 
 In a combined run the final message to the user carries one TL;DR: the code review's part 1
-followed by the PR review's part 1 line(s) that still need attention, and one merged part 2
-(status line, functional blockers, structural blockers, bump size).
+followed by the PR review's part 1 line(s) that still need attention (and the test review's,
+when it ran), and one merged part 2 (status line, functional blockers, structural blockers,
+test blockers, bump size).
 
 ## 9.4 Deliver per mode
 
@@ -112,8 +114,9 @@ SHA. Rules:
 - If the code review cannot run (blocked, or the caller asked for the PR review alone), the PR review's
   stored comments are posted by the PR review itself before the run ends, and its log says why
   the code review was skipped.
-- **Gated combined run** (the `odoo-orchestrator` review chain): the caller runs the code review
-  only when the structure is ok, and the PR review decides which case applies. Structure ok means
+- **Gated combined run** (the `odoo-orchestrator` review chain): the caller runs the code review,
+  and after it the test review, only when the structure is ok, and the PR review decides which
+  case applies. Structure ok means
   the verdict `ready`, or `needs changes` with `should` and `nit` findings only: store the
   comments as above, post nothing, skip the security review, and write `code review: continue`
   under **Outcome**. A `blocker` or the verdict `blocked`: deliver the review yourself per mode
@@ -121,8 +124,33 @@ SHA. Rules:
   the security review, and write `code review: skipped, structural blockers` under
   **Outcome**. That line is what the caller reads; write exactly one of the two.
 
+**With the test review.** When the caller asks for `odoo-test-review` as well (frame entry in
+odoo-task-core section 9), it runs last on the same head SHA and takes over the posting role
+described above for the code review:
+
+- The code review does not post either: it merges the stored PR review comments into its own
+  and stores the result as `<stamp>_code-review-comments.json` (same bare-array format), and
+  writes its part of the body (status line, functional blockers, structural blockers) into its
+  log's TL;DR part 2 as usual.
+- The test review merges `<stamp>_code-review-comments.json` (or, when the code review did not
+  run, `<stamp>_pr-review-comments.json`) into its payload, writes the merged body (the code
+  review's status line, functional blockers, structural blockers, test blockers, bump size)
+  and creates or submits the one review. The verdict is "needs changes" when any skill found a
+  blocker.
+- The security review runs once, after the test review; the other logs name its report.
+- The code review keeps one test finding, "behaviour change without any test"; every other
+  finding about tests in the diff is the test review's. The PR review's test-hygiene rows are
+  left to the test review as well.
+- If the test review cannot run, the skill before it posts the stored comments itself, as in
+  the two-skill case (in the orchestrator, the orchestrator posts them).
+- The orchestrator's review chain always ends with the test review: after the gate above lets
+  the code review run (and for a block that starts at the code review), the code review is
+  told that the test review follows, and the test review runs without a gate of its own. When
+  the gate stops the chain on structural blockers, neither the code review nor the test review
+  runs.
+
 When only one skill runs, it does everything above itself, and its **Follow-ups** offer the
-other skill with the arguments to run it.
+other skills with the arguments to run them.
 
 ## 9.6 Hand-off to the security review
 
@@ -179,7 +207,9 @@ So in a `[MIG]` review every finding is sorted before it is written down.
      wiki page, a view syntax the target no longer accepts); or the defect is in the process
      itself (commits, PR title, manifest version, removed `migrations/`). Every finding of
      `odoo-code-review` section 3a and `odoo-pr-review` sections 2.1 to 2.3 and 2.8 is a
-     migration finding.
+     migration finding, and so is every finding of `odoo-test-review`'s checklist section 7
+     (removed tests, changed expected values, demo data references that break on the new
+     version) except its last row.
    - **source** (becomes a task, not a comment): the same defect is on the source branch in
      equivalent code (same logic, possibly other line numbers or an API spelling the migration
      updated mechanically), and fixing it on the source version is the right place. Examples:
@@ -217,7 +247,7 @@ So in a `[MIG]` review every finding is sorted before it is written down.
 
    ```bash
    AUTOMATION tracker-create --title "[<source_version>] <module>: <summary>" --body-file issue.md --key <repo>/<module>/<source_version>/<slug> \
-     --origin <pr-review|code-review> --pr <github>#<pr> --label <bug|enhancement|documentation|tests|refactor> --severity <blocker|should|nit>
+     --origin <pr-review|code-review|test-review> --pr <github>#<pr> --label <bug|enhancement|documentation|tests|refactor> --severity <blocker|should|nit>
    ```
 
    `--pr` is the reviewed PR and is required: every review issue links the existing PR
@@ -238,3 +268,33 @@ So in a `[MIG]` review every finding is sorted before it is written down.
    for each, one at a time per version, as its own task with its own log and security review. The fix PR
    body references the migration PR so the migrator can pick the fix up with oca-port once it
    is merged. The final message of the review names the new issues and the project board.
+
+## 9.8 Self-review of the automation's own PR
+
+The `odoo-orchestrator` reviews every PR an implementation task (`odoo-module-improvement`,
+`odoo-module-migration`, `odoo-commit-porting`) produced, before the issue goes to Human
+Review. The three review skills then run on the PR head the task pushed, with these
+differences from a normal review:
+
+1. **Always `plan` mode**, whatever the block's mode: the deliverable is the plan file of 9.4,
+   nothing is written to GitHub (no pending review, no comment). A public review of one's own
+   PR is noise for the maintainers; the findings are for the human who reads the run report.
+   Tracker issues (9.7 step 4) are still created, as in every plan run.
+2. **No gate, no combined posting.** `odoo-pr-review`, `odoo-code-review` and
+   `odoo-test-review` all run, in that order, whatever the earlier ones found; no
+   `<stamp>_*-comments.json` hand-over is needed, and the PR review writes no
+   `code review: ...` line.
+3. **No second security review.** The implementation task ended with a security review of
+   the same head (odoo-task-core section 7). Each review log names that report under
+   **Security review**. Only when the PR head is no longer the one the task pushed (someone
+   pushed in between) does the security review run once, after the test review.
+4. **CI may still be running.** Pending checks are not a finding; write their state in
+   **Context**. A job that already failed because of the PR is a finding as usual.
+5. **TL;DR part 2 becomes a fix list.** Instead of a suggested review response, part 2 is
+   `**Fix list:**` with one line per `blocker` and `should` finding: severity, `file:line`,
+   what to change. The orchestrator gives the blocker lines to a fix round of the implementation
+   skill (at most two rounds, odoo-orchestrator section 4); the rest goes to the human. Nits are listed
+   only in the plan body.
+6. Everything else is as in a normal review: the checklists, the severities, the `[MIG]`
+   sorting of 9.7 (a source-version finding in the automation's own migration is still a
+   tracker issue, not a fix list line).

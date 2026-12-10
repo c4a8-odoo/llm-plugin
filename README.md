@@ -45,14 +45,25 @@ In Claude Code:
 | `odoo-orchestrator` | Works the tracker project as a runner for one Odoo version, one issue at a time: runs the topmost AI Queue issue of its version with its task block and the human feedback, reports the result on the issue and hands it to Human Review. |
 | `odoo-task-core` | Shared contract read first by every other skill: arguments, run modes, task log layout, OCA conventions, shared PR-review frame, mandatory closing security review. |
 | `odoo-pr-review` | Structural PR review: commit messages and PR title, one change per commit/PR, manifest, CI pipeline, style beyond pre-commit, README fragments. |
-| `odoo-code-review` | Functional PR review: does the change work, ORM/API correctness, access rights, migration scripts, meaningful tests, fit with the OCA ecosystem. |
+| `odoo-code-review` | Functional PR review: does the change work, ORM/API correctness, access rights, migration scripts, whether the change has a test, fit with the OCA ecosystem. |
+| `odoo-test-review` | Test review of a PR, by the standard OCA maintainers apply on 19.0: real flows instead of synthetic method calls, proof that a test fails without the change, no demo data, extend existing tests instead of bloating the suite, no lost tests or changed expectations in a migration, standard helpers, isolation from other modules. Recommends removing tests that add no value. |
 | `odoo-module-migration` | Migrates a module to the next Odoo version following the OCA `[MIG]` process. |
 | `odoo-commit-porting` | Forward-/backports commits or merged PRs between version branches (with `oca-port`, required); without `commits` it discovers unported work. |
 | `odoo-module-improvement` | Fix, feature, tests, docs, performance, CI or hardening change on an existing module, with commit tag and bump-size recommendation. |
 | `odoo-security-review` | Local-only security analysis of a module; runs last in every task. Never posts to GitHub. |
 
 A plain "review this PR" runs `odoo-pr-review` first, then `odoo-code-review` on
-the same head SHA, with a single security review at the end.
+the same head SHA, with a single security review at the end. A request about the
+tests runs `odoo-test-review` alone; a full review that includes the tests adds
+it as the last skill, which then posts the one combined review. The
+orchestrator's review chain always includes it: PR review, then (when the
+structure has no blocker) code review, then test review, before the issue goes
+to **Human Review**. Every implementation run (improvement, migration, port)
+that produced a PR is followed by a full self-review of that PR: PR, code and
+test review, always in `plan` mode (nothing posted on GitHub), whose verdict and
+fix list go into the run report on the issue. Blockers it finds are fixed by the
+same implementation skill on the same PR and reviewed again, at most two rounds;
+what remains goes to the human.
 
 In a `[MIG]` review, only findings that concern the new version go into the
 review. Issues the module already has on the source version become tracker
@@ -89,6 +100,7 @@ Example:
 
 ```
 /odoo-oca-automation:odoo-code-review mode=draft version=19.0 repo=partner-contact pr=1234
+/odoo-oca-automation:odoo-test-review mode=plan version=19.0 repo=contract pr=1637
 ```
 
 ### Project configuration

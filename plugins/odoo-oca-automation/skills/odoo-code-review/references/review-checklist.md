@@ -57,9 +57,12 @@ belong to `odoo-pr-review/references/pr-checklist.md`.
 
 ## Tests
 
+Whether the change has the test it needs. How good the tests are (real flows, demo data,
+bloat, migrations, helpers) is `odoo-test-review/references/test-checklist.md`.
+
 | check | level |
 |---|---|
-| `[FIX]` includes a test that fails before and passes after the fix | S (B for regressions of released modules) |
+| `[FIX]` includes a test that fails before and passes after the fix, through the flow; a tiny guard whose only possible test is a direct method call needs none | S (B for regressions of released modules) |
 | New behaviour covered: the happy path plus the constraint/permission path, with assertions on the resulting state, not only "no exception" | S |
 | Tests use the same path as the user (the public method, the action, the wizard), not a private helper | S |
 | Tests would fail if the change were reverted (no test that passes with or without the fix) | S |

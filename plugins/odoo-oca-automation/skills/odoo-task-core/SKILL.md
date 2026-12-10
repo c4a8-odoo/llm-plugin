@@ -1,6 +1,6 @@
 ---
 name: odoo-task-core
-description: Shared contract for every Odoo/OCA automation skill (odoo-pr-review, odoo-code-review, odoo-module-migration, odoo-commit-porting, odoo-module-improvement, odoo-security-review). Defines the run modes plan/draft/full, the explicit task inputs, the optional project configuration .odoo-automation.yml (created by odoo-config: scope, defaults, version aliases, workspace test setup) and how it combines with explicit arguments, how to work in a plain repository or in a workspace that holds Odoo, enterprise and addons repositories as submodules (existing checkouts, renamed company forks, the workspace's own odoo-bin, config and test conventions), the task log layout logs/<odoo_version>/<repo>/<module>/<pr>/, argument parsing, OCA commit and PR conventions, the shared frame for pull request reviews (gathering, TL;DR, delivery per mode, combined structural + functional runs), and the mandatory closing security review. Read this FIRST whenever any odoo-* skill runs, whenever the user mentions automation modes, task logs, task arguments, OCA conventions, or asks how an Odoo automation should behave.
+description: Shared contract for every Odoo/OCA automation skill (odoo-pr-review, odoo-code-review, odoo-test-review, odoo-module-migration, odoo-commit-porting, odoo-module-improvement, odoo-security-review). Defines the run modes plan/draft/full, the explicit task inputs, the optional project configuration .odoo-automation.yml (created by odoo-config: scope, defaults, version aliases, workspace test setup) and how it combines with explicit arguments, how to work in a plain repository or in a workspace that holds Odoo, enterprise and addons repositories as submodules (existing checkouts, renamed company forks, the workspace's own odoo-bin, config and test conventions), the task log layout logs/<odoo_version>/<repo>/<module>/<pr>/, argument parsing, OCA commit and PR conventions, the shared frame for pull request reviews (gathering, TL;DR, delivery per mode, combined structural + functional runs), and the mandatory closing security review. Read this FIRST whenever any odoo-* skill runs, whenever the user mentions automation modes, task logs, task arguments, OCA conventions, or asks how an Odoo automation should behave.
 ---
 
 # Odoo task core
@@ -74,7 +74,7 @@ a `[MIG]` PR review reads the source version from the PR's own commit history, w
 recorded it, and assumes one version below the target when the history does not tell
 (`references/pr-review-frame.md` 9.7 step 1).
 
-For `pr`-driven tasks (`pr-review`, `code-review`) `module` may be left out; it is then the set
+For `pr`-driven tasks (`pr-review`, `code-review`, `test-review`) `module` may be left out; it is then the set
 of modules the PR touches, all of them reviewed (a named PR is not a discovery job, so the
 scope does not apply, section 2a). When `module` is given, only those modules are
 reviewed; other modules the PR touches are mentioned in the log but not reviewed. Section 9
@@ -163,9 +163,9 @@ Task skills use the tracker in two ways:
   ```
 
   **Review issues always link the existing PR.** An issue found while reviewing a PR (by
-  `odoo-pr-review`, `odoo-code-review`, or the security review of a PR) passes that PR with
+  `odoo-pr-review`, `odoo-code-review`, `odoo-test-review`, or the security review of a PR) passes that PR with
   `--pr`; so does an issue found in a run that works on an existing PR. The helper refuses a
-  `pr-review` or `code-review` origin without it. It writes the PR URL into the body ("Found
+  `pr-review`, `code-review` or `test-review` origin without it. It writes the PR URL into the body ("Found
   in pull request: <url>", unless the body names it already, as the template's **Origin** does)
   and `related_pr=<owner/repo#n>` into the task block's `args`, so the follow-up run knows
   where the work came from, and labels the issue `todo:link_pr`; the issue then also shows on
@@ -185,7 +185,7 @@ Task skills use the tracker in two ways:
   | label | set by | value |
   |---|---|---|
   | `version:<version>` | helper, from `version=` (aliases resolved) | the version the change lands on, e.g. `version:18.0` |
-  | `task:<task>` | helper, from `skill:` | `module-improvement`, `commit-porting`, `module-migration`, `pr-review`, `code-review` |
+  | `task:<task>` | helper, from `skill:` | `module-improvement`, `commit-porting`, `module-migration`, `pr-review`, `code-review`, `test-review` |
   | `repo:<repo>` | helper, from `repo=` | e.g. `repo:partner-contact` |
   | `needs-triage` | helper | the issue has no task block, or the block names no version |
   | `origin:<task>` | `--origin <task>` | the run that found the work: the task name of section 5, `security-review` or `orchestrator` |
@@ -464,9 +464,9 @@ also files them there as issues labelled `security` (section 2b). Beyond that th
 is local: never post it, quote it in PR bodies or review comments, or push it. In the task log, the **Security review**
 section holds only the counts per severity and the file name.
 
-One PR head gets one security review: when `odoo-pr-review` and `odoo-code-review` run on the
-same head SHA in one session (section 9), the review runs once after the last skill and both
-logs name the same report file.
+One PR head gets one security review: when `odoo-pr-review`, `odoo-code-review` and
+`odoo-test-review` (any two or all three) run on the same head SHA in one session (section 9),
+the review runs once after the last skill and every log names the same report file.
 
 ## 8. Reference material
 
@@ -491,21 +491,23 @@ logs name the same report file.
 
 ## 9. Pull request reviews
 
-Two skills review PRs, each with its own task name and checklist, and they share one frame:
+Three skills review PRs, each with its own task name and checklist, and they share one frame:
 
 | skill | task | judges |
 |---|---|---|
 | `odoo-pr-review` | `pr-review` | structure: commit messages and PR title, one change per commit/PR, manifest changes, build pipeline, coding style beyond pre-commit, docs fragments |
-| `odoo-code-review` | `code-review` | function: does the change do what it claims, ORM/API correctness, access rights, migration scripts, meaningful tests, fit with the module and the OCA ecosystem |
+| `odoo-code-review` | `code-review` | function: does the change do what it claims, ORM/API correctness, access rights, migration scripts, whether the change has a test, fit with the module and the OCA ecosystem |
+| `odoo-test-review` | `test-review` | tests: do they drive real flows and fail without the change, no demo data, no bloat, no lost tests or changed expectations in a migration, standard helpers, isolation from other modules |
 
-A request to review a PR that does not name one aspect means both, in that order:
+A request to review a PR that does not name one aspect means the first two, in that order:
 `odoo-pr-review` first (cheap, catches what the author must fix anyway), then
 `odoo-code-review` on the same head SHA. A request about commits, CI, style or the manifest
 means the PR review alone; a request about whether the change works, is correct or is the
-right approach means the code review alone. Each skill stays inside its column: a structural
-finding noticed during the code review (or the reverse) is not commented on but handed to the
-other skill (**Follow-ups** when standalone, nothing when the other skill runs in the same
-session).
+right approach means the code review alone; a request about the tests means the test review
+alone. A request for a full or thorough review, or one that names the tests as well, adds
+`odoo-test-review` as the last skill on the same head SHA. Each skill stays inside its column:
+a finding of another column is not commented on but handed to that skill (**Follow-ups** when
+standalone, nothing when that skill runs in the same session).
 
 In a `[MIG]` review, only findings that concern the new version go into the review. A finding
 that exists the same way on the source version is not commented on: it becomes a tracker issue
@@ -513,5 +515,6 @@ in New (section 2b) for a fix on the source version that references the migratio
 (`references/pr-review-frame.md` 9.7).
 
 Full procedure, shared rules for gathering, the TL;DR format every review output starts with,
-delivery per mode, combined runs, migration reviews and the security hand-off:
+delivery per mode, combined runs, migration reviews, the security hand-off, and the self-review
+the orchestrator runs on every PR an implementation task produced (9.8, always `plan` mode):
 `references/pr-review-frame.md`.

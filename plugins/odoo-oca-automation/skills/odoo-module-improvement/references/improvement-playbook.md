@@ -39,6 +39,14 @@ class TestProjectTimelineStage(TransactionCase):
 
 Add the module to `tests/__init__.py`. Prefer asserting on records and values over on
 translated strings. For access tests use `with_user(self.user)` and `assertRaises(AccessError)`.
+Where the target version has it, derive from `BaseCommon` (`odoo.addons.base.tests.common`)
+instead of setting `tracking_disable` by hand.
+
+Before committing, hold the tests to `odoo-test-review/references/test-checklist.md`: drive the
+flow (form, action, wizard, tour) instead of calling internal methods, create the data in the
+test (no demo data; on 19.0 it is not loaded), extend an existing test before adding a class,
+and check that a regression test fails without the fix. A tiny fix whose only possible test is
+a direct method call ships without a test; say so in the PR body.
 
 ## Migration script skeleton
 

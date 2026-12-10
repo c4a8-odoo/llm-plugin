@@ -9,7 +9,7 @@
 # Modes: plan (markdown plans only) | draft (everything, but PRs/reviews stay draft/pending)
 #        | full (no human wait inside the skill's scope).
 # Severities: info, low, medium, high, critical.
-# Tasks: pr-review, code-review, module-migration, commit-porting, module-improvement.
+# Tasks: pr-review, code-review, test-review, module-migration, commit-porting, module-improvement.
 
 config_version: 1
 

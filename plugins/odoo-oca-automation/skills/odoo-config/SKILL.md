@@ -6,7 +6,7 @@ description: Create, update, show or check the project configuration `.odoo-auto
 # Odoo automation configuration
 
 This skill writes one file, `.odoo-automation.yml`, at the root of the working repository. The
-task skills (`odoo-pr-review`, `odoo-code-review`, `odoo-module-migration`,
+task skills (`odoo-pr-review`, `odoo-code-review`, `odoo-test-review`, `odoo-module-migration`,
 `odoo-commit-porting`, `odoo-module-improvement`, `odoo-security-review`) read it through
 `odoo-task-core` section 2a: it fills in every input the caller leaves out and limits
 discovery jobs (runs that look for work themselves, such as batch migrations or porting

@@ -6,6 +6,14 @@
 **Result**
 - {{Branch `19.0-fix-...` on owner/repo, draft PR <url>, pending review on <url>, plan: see below, ...}}
 
+**Self-review** {{implementation runs that produced a PR only; drop the section otherwise}}
+{{One line per fix round, when there were any: "Round 1: 2 blockers fixed in abc1234, def5678";
+the last line says why the loop ended when blockers remain (cap of 2 rounds reached, no
+progress, fix run blocked, needs a decision).}}
+{{Merged TL;DR part 1 of the last PR, code and test review of the PR head: verdict, blockers,
+open questions. Fix list: one line per remaining blocker/should finding, `file:line`, what to
+change.}}
+
 **Questions** (answer in a comment, then move the issue to AI Queue)
 1. {{Only questions the run could not decide; drop the section when there are none.}}
 
@@ -18,6 +26,8 @@ to Waiting: it returns to AI Queue when a person responds on <PR links>."}}
 
 - Task log: `{{log path}}` (local)
 - Security review: {{counts per severity}}; issues: {{#a, #b (private tracker only)}}
+- Self-review plans: {{paths of the PR, code and test review plan files of every round (local)}}
+- Fix rounds: {{task log path of each fix run (local)}}
 - {{plan text when the run was in plan mode, or other details a reviewer needs}}
 
 </details>

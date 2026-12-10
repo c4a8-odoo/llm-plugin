@@ -74,7 +74,8 @@ review with four precise comments beats one with forty.
    file, `_()` on user-facing strings, `_logger` not `print`, `tests/` layout and test hygiene
    (`TransactionCase`, `setUpClass`, `tracking_disable`, tags, no `cr.commit`, no sleep), views
    using the syntax of the target version, assets declared in the manifest. Never comment on
-   what pre-commit will fix or already enforces; check that CI is green instead.
+   what pre-commit will fix or already enforces; check that CI is green instead. When
+   `odoo-test-review` runs in the same session, leave the test-hygiene items to it.
 7. **Documentation and generated files**: `readme/` fragments updated when behaviour or setup
    changes, `CONTRIBUTORS.rst` for non-trivial changes, generated `README.rst` /
    `index.html` consistent with the fragments, `i18n/` untouched (the bot regenerates).
@@ -207,10 +208,19 @@ Per mode exactly as `odoo-task-core` section 9 describes. In a combined run (thi
 followed by `odoo-code-review` on the same PR) store your comments as
 `<stamp>_pr-review-comments.json` in the log folder and leave the GitHub review to the code
 review; standalone, create or submit the review yourself. In a gated combined run (the
-orchestrator's review chain: the code review follows only when the structure is ok) apply the
+orchestrator's review chain: the code review, and the test review after it, follow only when
+the structure is ok) apply the
 gate of `odoo-task-core` `references/pr-review-frame.md` 9.5: no blocker, store and hand on
 (`code review: continue`); a blocker, deliver yourself (`code review: skipped, structural
 blockers`).
+
+When `odoo-test-review` follows as well, the code review does not post either; the test
+review posts the one review (`pr-review-frame.md` 9.5, "With the test review"). Your part is
+the same: store and hand on.
+
+In a self-review of the automation's own PR (`pr-review-frame.md` 9.8) there is no gate and no
+hand-over: `plan` mode, write your plan, no `code review: ...` line, no security review, and
+TL;DR part 2 is the fix list. Pending CI checks are not a finding there.
 
 **Follow-ups** suggests `odoo-code-review` when it did not run in the same session, and
 `odoo-module-improvement` for work the automation could do (for example "pre-commit repair" or

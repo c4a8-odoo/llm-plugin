@@ -35,6 +35,12 @@ comment on it: in a combined run it is already covered; standalone, write it und
 exception is a CI test failure in the module under review: read it, because it usually points
 at a functional problem, and comment on the cause, not on the red job.
 
+The quality of the tests in the diff (synthetic tests, demo data, bloat, lost tests in a
+migration, helpers, isolation) is `odoo-test-review`'s. When it runs in the same session, keep
+only "behaviour change without any test" from section 3 step 5 and leave the rest to it;
+standalone, check step 5 as written and offer `odoo-test-review pr=<n>` under **Follow-ups**
+when the tests need a closer look.
+
 ## 2. Understand the intent before judging the code
 
 1. Read the PR body, the linked issue and the discussion. Write the claim in one sentence in
@@ -83,7 +89,10 @@ review with four precise comments beats one with forty.
    something.
 5. **Tests**: do they exercise the changed path and assert the outcome, cover the constraint
    and permission paths, and would they fail if the change were reverted? A test that only
-   calls the method is not a test of the behaviour. Test style and tags are `odoo-pr-review`'s.
+   calls the method is not a test of the behaviour. Test style and tags are `odoo-pr-review`'s;
+   the deeper test checks are in `odoo-test-review/references/test-checklist.md` (section 1
+   above says when to leave them to that skill). Do not ask for a test a tiny fix can only get
+   as a synthetic method call.
 6. **Functional sanity**: for UI changes, say that a manual check on runboat is still needed
    and what to click; for reports and wizards, check the demo data makes the path reachable.
 
@@ -171,7 +180,11 @@ Per mode exactly as `odoo-task-core` section 9 describes. In a combined run (aft
 `odoo-pr-review` on the same PR) merge the stored `<stamp>_pr-review-comments.json` into your
 review payload and write the combined body: your status line first, then the structural
 blockers from the PR review, then the bump size. The verdict is "needs changes"
-when either skill found a blocker.
+when either skill found a blocker. When `odoo-test-review` follows on the same head, do not
+post: store the merged comments as `<stamp>_code-review-comments.json` and leave the review
+and the security review to it (`odoo-task-core/references/pr-review-frame.md` 9.5, "With the
+test review"). In a self-review of the automation's own PR (frame 9.8): `plan` mode, nothing
+stored or posted, no security review, TL;DR part 2 is the fix list.
 
 **Follow-ups** suggests `odoo-module-improvement` or porting tasks when the review found work
 the automation could do (for example "tests missing": offer `task="add tests for ..."`), and
