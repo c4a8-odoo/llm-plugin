@@ -1,6 +1,6 @@
 ---
 name: odoo-config
-description: Create, update, show or check the project configuration `.odoo-automation.yml` that the odoo-oca-automation skills read - the tracker repository whose issues hold the work and the GitHub project board that stages them (New, AI Queue, AI Working, Human Review, Done; created on request), which repositories and modules automations may touch (scope), where PRs go (OCA or a company fork) and where branches are pushed, version aliases (current/next/previous), default mode and review policy, log/security/work roots, and how the workspace runs Odoo and its tests (odoo-bin, Odoo config, test database naming, commit rules, PR template). Scans the working repository first, submodules included, and proposes the values. Use when the user asks to set up, configure, initialise or change the Odoo/OCA automation for a repository or dev workspace, to add or remove repositories or modules from the automation scope, or to see which settings a run would use.
+description: Create, update, show or check the project configuration `.odoo-automation.yml` that the odoo-oca-automation skills read - the tracker repository whose issues hold the work and the GitHub project board that stages them (New, AI Queue, AI Working, Human Review, Waiting, Done; created on request), which repositories and modules automations may touch (scope), where PRs go (OCA or a company fork) and where branches are pushed, version aliases (current/next/previous), default mode and review policy, log/security/work roots, and how the workspace runs Odoo and its tests (odoo-bin, Odoo config, test database naming, commit rules, PR template). Scans the working repository first, submodules included, and proposes the values. Use when the user asks to set up, configure, initialise or change the Odoo/OCA automation for a repository or dev workspace, to add or remove repositories or modules from the automation scope, or to see which settings a run would use.
 ---
 
 # Odoo automation configuration
@@ -106,7 +106,7 @@ enable them; say so in the final message.
 ## 3a. Tracker repository and project board
 
 The tracker (odoo-task-core section 2b) holds the work items as GitHub issues and stages them
-on a GitHub project: **New**, **AI Queue**, **AI Working**, **Human Review**, **Done**. The
+on a GitHub project: **New**, **AI Queue**, **AI Working**, **Human Review**, **Waiting**, **Done**. The
 `odoo-orchestrator` skill works the AI Queue from it: one runner per Odoo version, each running
 one issue of its version at a time.
 
@@ -159,7 +159,7 @@ one issue of its version at a time.
    ```
 
    `--create-title` creates the project under the repository owner (or `--owner`), links it to
-   the repository, sets the Status options to the five stages and adds a board view. For an
+   the repository, sets the Status options to the six stages and adds a board view. For an
    existing project, `--link` only when `project_info.linked` is false, `--stages` only when
    `missing_stages` is not empty; options already used by items are kept and the stages are
    added. Write the project number into the configuration.

@@ -117,11 +117,13 @@ Work that waits for a human or for the AI lives as issues in a tracker repositor
 (`tracker` in the configuration), staged on a GitHub project:
 
 ```
-New ──human──▶ AI Queue ──orchestrator──▶ AI Working ──run ends──▶ Human Review
- ▲                ▲                                                    │
- │                └──────────────── human: feedback, next step ────────┤
- issues from people and task skills                human: no more work ▼
-                                                                      Done
+New ──human──▶ AI Queue ──orchestrator──▶ AI Working ──run ends──▶ Human Review ──human──▶ Waiting
+ ▲               ▲  ▲                                                │                      │
+ │               │  └─────────── human: feedback, next step ─────────┘                      │
+ │               └──────────────── orchestrator: a person responded on a linked PR ─────────┘
+ issues from people and task skills
+
+Human Review ──human: no more work──▶ Done
 ```
 
 - Every issue starts in **New**. A human reviews it, comments, adjusts its task
@@ -143,8 +145,18 @@ New ──human──▶ AI Queue ──orchestrator──▶ AI Working ──r
   `runs=all` keeps going until its version's queue is empty.
 - In **Human Review** the human answers or reviews the result (branch, draft PR,
   pending review, plan) and moves the issue back to **AI Queue** for the next
-  step or to **Done**. The AI never moves anything to Done and never raises the
-  mode above `draft` on its own.
+  step, to **Waiting** when the next step depends on the PR's reviewers, or to
+  **Done**. The AI never moves anything to Done and never raises the mode
+  above `draft` on its own.
+- In **Waiting** the runner of the issue's version watches its linked PRs
+  (`tracker-watch`): when a person (not a bot, not the automation's account)
+  comments or reviews, it notes the feedback as links on the issue and moves it
+  to **AI Queue**, so the next run addresses it; when no linked PR is open any
+  more, it goes back to **Human Review**.
+- An issue related to an existing PR (a review issue, a task block with
+  `pr=` or `related_pr=`, a PR linked by a run) is labelled `todo:link_pr`:
+  a human links the PR in the issue's Development section and removes the
+  label.
 - Task skills create issues for work they find but must not do in the same
   run, such as the source-version issues of a migration review. Every new
   issue is labelled: `version:`, `task:` and `repo:` from its task block (or

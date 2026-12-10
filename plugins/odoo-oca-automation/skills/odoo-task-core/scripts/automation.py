@@ -48,7 +48,7 @@ example a dev volume with odoo/, enterprise/ and an addons superproject).
 
 Tracker commands (GitHub issues in tracker.github, staged on the project tracker.project; need gh
 with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] [--owner LOGIN]
-[--project N]. Stages: new, ai_queue, ai_working, human_review, done.
+[--project N]. Stages: new, ai_queue, ai_working, human_review, waiting, done.
   tracker-check   repo, linked projects, configured project, Status options, missing stages, scope
   tracker-setup   [--create-title T] [--link] [--stages] [--view NAME]: create/link the project,
                   add the stage options to its Status field, add a board view
@@ -62,7 +62,11 @@ with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] 
   tracker-issue   --issue N: body, parsed task block, key, runs so far, linked PRs, human feedback since
                   the last run, stage
   tracker-link    --issue N --pr URL|OWNER/REPO#N [--note ..]: link a PR made for the issue, from the
-                  issue side (one comment per PR); nothing is written into the PR
+                  issue side (one comment per PR) and label it todo:link_pr; nothing is written
+                  into the PR
+  tracker-watch   [--version V [--triage]] [--dry-run]: Waiting issues: feedback of a person (not a
+                  bot, not this account) on a linked PR since the last run or check -> AI Queue
+                  (a comment lists it as links); no open linked PR -> Human Review
   tracker-create  --title T (--body .. | --body-file F) [--key K] [--stage new] [--label L ...]
                   [--origin TASK] [--pr PR] [--severity S] [--security] [--require-private]: one
                   issue per key; --pr links the existing PR the work was found in (body text and
@@ -593,19 +597,23 @@ def expand(value, entry, github_org):
 
 # ----------------------------------------------------------------- tracker (GitHub issues + project)
 DEFAULT_STAGES = {"new": "New", "ai_queue": "AI Queue", "ai_working": "AI Working",
-                  "human_review": "Human Review", "done": "Done"}
+                  "human_review": "Human Review", "waiting": "Waiting", "done": "Done"}
 STAGE_STYLE = {
     "new": ("GRAY", "Created by a person or an automation; waits for a human to review, comment and queue it"),
     "ai_queue": ("BLUE", "Approved by a human; the orchestrator starts the topmost item next"),
     "ai_working": ("YELLOW", "An AI run is processing it; at most one item at a time"),
     "human_review": ("ORANGE", "AI finished a step or has questions; a human reviews and decides"),
+    "waiting": ("PURPLE", "Waits for feedback on its linked PRs; moved to AI Queue when a person (not a bot) responds"),
     "done": ("GREEN", "No further action; the issue is closed"),
 }
-TRACKER_KEYS = {"github", "project_owner", "project", "status_field", "stages", "lock_timeout_hours", "security_label", "labels"}
+TRACKER_KEYS = {"github", "project_owner", "project", "status_field", "stages", "lock_timeout_hours", "security_label",
+                "labels", "bots"}
 TRIAGE_LABEL = "needs-triage"
+LINK_PR_LABEL = "todo:link_pr"
 LABEL_STYLE = {
     "security": ("B60205", "Security finding (odoo-security-review); private tracker only"),
     TRIAGE_LABEL: ("FBCA04", "No task block or no version yet: the triage runner writes one"),
+    LINK_PR_LABEL: ("E99695", "Related to an existing PR: link it in the issue's Development section, then remove this label"),
     "bug": ("D73A4A", "Something does not work: a [FIX]"),
     "enhancement": ("A2EEEF", "New feature or improvement: an [IMP] or [ADD]"),
     "documentation": ("0075CA", "README or usage documentation: a [DOC]"),
@@ -665,6 +673,7 @@ def load_tracker(args):
             "lock_timeout_hours": float(t.get("lock_timeout_hours") or 6),
             "security_label": str(t.get("security_label") or "security"),
             "labels": t.get("labels") is not False,
+            "bots": [str(b).lower() for b in (t.get("bots") or []) if b],
             "versions": config_versions(path)}
 
 
@@ -994,8 +1003,14 @@ def cmd_tracker_issue(args):
     data["last_run"] = comments[last_run] if last_run is not None else None
     data["runs"] = sum(1 for c in comments if RUN_MARK in (c.get("body") or ""))
     data["prs"] = linked_prs(comments)
+    # human feedback: the comments of people since the last run; the automation's own comments
+    # (PR links, watch notes) are not instructions
     data["feedback"] = [{"author": (c.get("author") or {}).get("login"), "created": c.get("createdAt"), "body": c.get("body"),
-                         "url": c.get("url")} for c in since]
+                         "url": c.get("url")} for c in since
+                        if not any(mark in (c.get("body") or "") for mark in AUTOMATION_MARKS)]
+    # feedback on the linked PRs that moved the issue out of Waiting: links to read on the PR
+    data["pr_feedback"] = [f for c in since for m in WATCH_DATA_RE.finditer(c.get("body") or "")
+                           for f in json.loads(m.group(1))]
     if t["project"]:
         project = get_project(t)
         data["stage"] = next((i["stage"] for i in project_items(project, t) if i["number"] == n and i["type"] == "Issue"), None)
@@ -1082,6 +1097,8 @@ def cmd_tracker_create(args):
         wanted.append(f"severity:{args.severity.strip().lower()}")
     if args.security:
         wanted.append(t["security_label"])
+    if pr or task_pr_urls(body):
+        wanted.append(LINK_PR_LABEL)  # related to an existing PR: a human links it in Development
     labels, created_labels = ensure_labels(t, wanted)
     label_args = [arg for name in labels for arg in ("--label", name)]
     url = gh_run(["issue", "create", "--repo", t["github"], "--title", args.title, "--body-file", "-", *label_args],
@@ -1140,6 +1157,15 @@ def cmd_tracker_set_task(args):
         edit += [arg for name in remove for arg in ("--remove-label", name)]
         result.update({k: v for k, v in (("labels_added", add), ("labels_removed", remove),
                                           ("labels_created", created)) if v})
+    current_names = {l["name"].lower() for l in issue.get("labels") or []}
+    if set(task_pr_urls(body)) - set(task_pr_urls(old_body)) and LINK_PR_LABEL not in current_names:
+        # the new block names a PR the old one did not: a human links it (a label removed by hand
+        # for a PR already named stays removed)
+        names, created = ensure_labels(t, [LINK_PR_LABEL])
+        edit += ["--add-label", names[0]]
+        result["labels_added"] = result.get("labels_added", []) + names
+        if created:
+            result["labels_created"] = result.get("labels_created", []) + created
     gh_run(edit, body)
     print(json.dumps(result, indent=2))
 
@@ -1163,12 +1189,28 @@ PR_REF_RE = re.compile(r"^([\w.-]+)/([\w.-]+)#(\d+)$")
 REVIEW_ORIGINS = ("pr-review", "code-review")
 
 
-def pr_url(value):
-    """A pull request as its full URL, from a URL or OWNER/REPO#N."""
+def pr_url(value, strict=True):
+    """A pull request as its full URL, from a URL or OWNER/REPO#N (None when not strict and invalid)."""
     m = PR_URL_RE.match(str(value).strip()) or PR_REF_RE.match(str(value).strip())
     if not m:
+        if not strict:
+            return None
         sys.exit(f"not a pull request URL or OWNER/REPO#N: {value}")
     return f"https://github.com/{m.group(1)}/{m.group(2)}/pull/{m.group(3)}"
+
+
+def task_pr_urls(body, related=True):
+    """PRs an issue's task block names: `pr=` (in `github=`, default OCA/<repo>) and, with
+    `related`, `related_pr=`."""
+    args = task_args(parse_task_block(body or "") or {})
+    urls = []
+    number = str(args.get("pr") or "").lstrip("#")
+    github = args.get("github") or (f"OCA/{args['repo']}" if args.get("repo") else None)
+    if number.isdigit() and github:
+        urls.append(f"https://github.com/{github}/pull/{number}")
+    if related and args.get("related_pr"):
+        urls.append(pr_url(args["related_pr"], strict=False))
+    return [u for u in dict.fromkeys(urls) if u]
 
 
 def link_pr_in_body(body, url):
@@ -1197,13 +1239,106 @@ def cmd_tracker_link(args):
     t = load_tracker(args)
     n = issue_number(args.issue)
     url = pr_url(args.pr)
-    comments = json.loads(gh_run(["issue", "view", str(n), "--repo", t["github"], "--json", "comments"]))["comments"]
-    if url in linked_prs(comments):
+    issue = json.loads(gh_run(["issue", "view", str(n), "--repo", t["github"], "--json", "comments,labels"]))
+    if url in linked_prs(issue["comments"]):
         print(json.dumps({"linked": False, "already_linked": True, "issue": n, "pr": url}, indent=2))
         return
     body = f"<!-- odoo-automation:pr={url} -->\nPull request: {url}" + (f"\n\n{args.note}" if args.note else "")
     comment = gh_run(["issue", "comment", str(n), "--repo", t["github"], "--body-file", "-"], body).strip()
-    print(json.dumps({"linked": True, "issue": n, "pr": url, "comment": comment}, indent=2))
+    result = {"linked": True, "issue": n, "pr": url, "comment": comment}
+    if LINK_PR_LABEL not in {l["name"].lower() for l in issue.get("labels") or []}:
+        names, _ = ensure_labels(t, [LINK_PR_LABEL])
+        gh_run(["issue", "edit", str(n), "--repo", t["github"], "--add-label", names[0]])
+        result["label_added"] = names[0]
+    print(json.dumps(result, indent=2))
+
+
+WATCH_MARK = "<!-- odoo-automation:watch -->"
+WATCH_DATA_RE = re.compile(r"<!-- odoo-automation:watch-data=(.*?) -->")
+BOT_LOGINS = {"oca-git-bot", "oca-clabot", "oca-travis", "oca-ci", "codecov", "codecov-commenter", "github-actions",
+              "dependabot", "renovate", "weblate", "pre-commit-ci", "sonarcloud", "coveralls"}
+AUTOMATION_MARKS = (RUN_MARK, WATCH_MARK, "<!-- odoo-automation:pr=")
+
+
+def is_bot(user, extra=(), me=None):
+    login = ((user or {}).get("login") or "").lower()
+    return ((user or {}).get("type") == "Bot" or login.endswith("[bot]") or login in BOT_LOGINS
+            or login in extra or (me is not None and login == me))
+
+
+def gh_items(path):
+    """All items of a paginated GitHub REST list, one JSON object per line."""
+    out = gh_run(["api", "--paginate", path, "--jq", ".[]"])
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def pr_feedback(url, since, bots, me):
+    """Feedback of people (not bots, not the automation's own account) on a PR after `since`:
+    conversation comments, submitted reviews and review comments. Links only, never the text."""
+    owner, repo, _, number = url.split("/")[-4:]
+    base = f"repos/{owner}/{repo}"
+    out, _ = gh_try(["api", f"{base}/pulls/{number}"])
+    if out is None:
+        return [], "unreadable"
+    info = json.loads(out)
+    found = []
+    sources = (("comment", f"{base}/issues/{number}/comments?since={since}", "created_at"),
+               ("review", f"{base}/pulls/{number}/reviews", "submitted_at"),
+               ("review comment", f"{base}/pulls/{number}/comments?since={since}", "created_at"))
+    for kind, path, stamp in sources:
+        for item in gh_items(path):
+            when = item.get(stamp)
+            if not when or when <= since or is_bot(item.get("user"), bots, me):
+                continue
+            found.append({"pr": url, "kind": kind + (f" ({item['state'].lower()})" if kind == "review" else ""),
+                          "author": item["user"]["login"], "at": when, "url": item.get("html_url")})
+    state = "merged" if info.get("merged") else info.get("state")
+    return sorted(found, key=lambda f: f["at"]), state
+
+
+def cmd_tracker_watch(args):
+    """For a runner: check its issues in Waiting. An issue whose linked PRs (tracker-link, and the
+    `pr=` of its task block) got feedback from a person since the last run report or check moves
+    to AI Queue, with a comment that lists the feedback as links; one whose PRs are all merged or
+    closed, or that has none, moves to Human Review. Others stay."""
+    t = load_tracker(args)
+    project = get_project(t)
+    me = (gh_try(["api", "user", "--jq", ".login"])[0] or "").strip().lower() or None
+    checked = []
+    for item in project_items(project, t):
+        if item["type"] != "Issue" or item["stage"] != "waiting" or not runner_takes(args, t, item["version"]):
+            continue
+        issue = json.loads(gh_run(["issue", "view", str(item["number"]), "--repo", t["github"], "--json",
+                                   "body,comments,createdAt"]))
+        comments = issue.get("comments") or []
+        marks = [c for c in comments if RUN_MARK in (c.get("body") or "") or WATCH_MARK in (c.get("body") or "")]
+        since = (marks[-1] if marks else issue)["createdAt"]
+        prs = list(dict.fromkeys(linked_prs(comments) + task_pr_urls(issue.get("body"), related=False)))
+        feedback, states = [], {}
+        for url in prs:
+            found, states[url] = pr_feedback(url, since, t["bots"], me)
+            feedback += found
+        entry = {"number": item["number"], "title": item["title"], "since": since, "prs": states, "feedback": feedback}
+        if feedback:
+            lines = [f"- {f['kind']} by {f['author']} on {f['pr']} at {f['at']}: {f['url']}" for f in feedback]
+            note = "New feedback on the linked pull requests: moved to AI Queue.\n\n" + "\n".join(lines)
+            entry["action"], stage = "ai_queue", "ai_queue"
+        elif not prs:
+            note, entry["action"], stage = "Waiting, but no pull request is linked: back to Human Review.", "human_review", "human_review"
+        elif all(s in ("merged", "closed", "unreadable") for s in states.values()):
+            note = "No linked pull request is open any more: back to Human Review.\n\n" + \
+                   "\n".join(f"- {url}: {s}" for url, s in states.items())
+            entry["action"], stage = "human_review", "human_review"
+        else:
+            entry["action"], stage = "wait", None
+        if stage and not args.dry_run:
+            data = json.dumps(feedback, separators=(",", ":")).replace("--", "\\u002d\\u002d")
+            gh_run(["issue", "comment", str(item["number"]), "--repo", t["github"], "--body-file", "-"],
+                   f"{WATCH_MARK}\n<!-- odoo-automation:watch-data={data} -->\n{note}")
+            set_stage(project, t, item["item_id"], stage)
+        checked.append(entry)
+    print(json.dumps({"version": runner_version(t, args.version) if args.version else None, "dry_run": args.dry_run,
+                      "checked": checked}, indent=2))
 
 
 def cmd_tracker_sync(args):
@@ -1768,6 +1903,9 @@ def main():
     p = tracker("tracker-link", cmd_tracker_link); p.add_argument("--issue", required=True)
     p.add_argument("--pr", required=True, help="the pull request: URL or OWNER/REPO#N")
     p.add_argument("--note", help="one line for the comment, e.g. 'draft PR, waiting for review'")
+    p = tracker("tracker-watch", cmd_tracker_watch); p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--version", help="the runner's Odoo version: only its Waiting issues are checked")
+    p.add_argument("--triage", action="store_true", help="with --version: also Waiting issues without a version")
     p = tracker("tracker-sync", cmd_tracker_sync); p.add_argument("--dry-run", action="store_true")
     p.add_argument("--version", help="the runner's Odoo version: only its issues are synced, the others ignored")
     p.add_argument("--triage", action="store_true", help="with --version: also issues without a version")

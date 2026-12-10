@@ -49,11 +49,13 @@ tracker:
   lock_timeout_hours: 6          # a run (lock or AI Working issue) idle longer counts as interrupted
   security_label: security       # label of security-finding issues (private or internal trackers only)
   labels: true                   # label new issues from their task block (version:, task:, repo:, needs-triage)
+  bots: []                       # extra bot logins whose PR comments are not feedback (GitHub apps, [bot] and the usual OCA bots are known)
   stages:                        # option names on the board: rename the values, keep the keys
     new: New
     ai_queue: AI Queue
     ai_working: AI Working
     human_review: Human Review
+    waiting: Waiting
     done: Done
 
 # How this workspace runs Odoo and its tests (odoo-task-core 6.3). Paths are relative to this file.
