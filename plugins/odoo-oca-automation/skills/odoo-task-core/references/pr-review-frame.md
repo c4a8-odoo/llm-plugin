@@ -112,6 +112,14 @@ SHA. Rules:
 - If the code review cannot run (blocked, or the caller asked for the PR review alone), the PR review's
   stored comments are posted by the PR review itself before the run ends, and its log says why
   the code review was skipped.
+- **Gated combined run** (the `odoo-orchestrator` review chain): the caller runs the code review
+  only when the structure is ok, and the PR review decides which case applies. Structure ok means
+  the verdict `ready`, or `needs changes` with `should` and `nit` findings only: store the
+  comments as above, post nothing, skip the security review, and write `code review: continue`
+  under **Outcome**. A `blocker` or the verdict `blocked`: deliver the review yourself per mode
+  (the body says that a functional review follows once the structural blockers are fixed), run
+  the security review, and write `code review: skipped, structural blockers` under
+  **Outcome**. That line is what the caller reads; write exactly one of the two.
 
 When only one skill runs, it does everything above itself, and its **Follow-ups** offer the
 other skill with the arguments to run it.

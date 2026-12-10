@@ -1,6 +1,6 @@
 ---
 name: odoo-orchestrator
-description: Work the Odoo/OCA automation queue on the tracker project configured in .odoo-automation.yml as a runner for one Odoo version - one issue per version at a time, issues of every other version ignored - take the topmost issue of the runner's version from the "AI Queue" stage, run the task skill its task block names (pr-review, code-review, module-migration, commit-porting, module-improvement) with the human feedback given since the last run and without any scope check (every tracker issue is in scope), report the result on the issue and move it to "Human Review"; watches the issues a human parked in "Waiting" and moves them to "AI Queue" when a person (not a bot) gives feedback on their linked PRs; also triages free-text issues into a task block and keeps the board and issue states of its version in sync, leaving issues a human parked in "Backlog" or "Out of Scope" untouched. Use when the user asks to process, run or work the queue, start the next AI task, run the orchestrator, check what the AI should do next, or when a scheduled automation drives the tracker.
+description: Work the Odoo/OCA automation queue on the tracker project configured in .odoo-automation.yml as a runner for one Odoo version - one issue per version at a time, issues of every other version ignored - take the topmost issue of the runner's version from the "AI Queue" stage, run the task skill its task block names (pr-review, code-review, module-migration, commit-porting, module-improvement; a pr-review whose structure has no blocker continues into the code review in the same run) with the human feedback given since the last run and without any scope check (every tracker issue is in scope), report the result on the issue and move it to "Human Review"; watches the issues a human parked in "Waiting" and moves them to "AI Queue" when a person (not a bot) gives feedback on their linked PRs; also triages free-text issues into a task block and keeps the board and issue states of its version in sync, leaving issues a human parked in "Backlog" or "Out of Scope" untouched. Use when the user asks to process, run or work the queue, start the next AI task, run the orchestrator, check what the AI should do next, or when a scheduled automation drives the tracker.
 ---
 
 # Odoo automation orchestrator
@@ -217,8 +217,9 @@ runs) and `last_run`.
   goes to Human Review like any triage and is then picked by the runner of that version.
 - **Task block**: check it before running.
   - `skill` must be one of `odoo-pr-review`, `odoo-code-review`, `odoo-module-migration`,
-    `odoo-commit-porting`, `odoo-module-improvement` (both review skills together for "review
-    this PR"); anything else goes back to Human Review with a question.
+    `odoo-commit-porting`, `odoo-module-improvement`; for "review this PR" triage writes
+    `odoo-pr-review`, which continues into the code review (review chain below). Anything
+    else goes back to Human Review with a question.
   - No scope check: the issue is in scope whatever it names. `config-show --tracker-issue
     <owner/repo#n> ...` only supplies the settings (`github`, `fork`, ...) and answers
     `in_scope: true`. A block without `module` (for example a PR review over the modules the
@@ -237,6 +238,31 @@ runs) and `last_run`.
   context small), otherwise inline; wait for it to finish before doing anything else. The task
   skill follows `odoo-task-core` as usual: its own task log, mode rules and closing security
   review.
+- **Review chain: `odoo-pr-review` continues into `odoo-code-review`.** A block whose `skill` is
+  `odoo-pr-review` runs as a *gated combined run* (odoo-task-core `references/pr-review-frame.md`
+  9.5), all in one orchestrator run, before the issue goes to Human Review:
+  1. Run `odoo-pr-review` with the block's `args` plus `tracker_issue=...`, and tell it that
+     this is a gated combined run: `odoo-code-review` follows on the same head SHA when the
+     structure has no blocker.
+  2. Read its task log (**TL;DR** and **Outcome**). The structure is *ok* when the verdict is
+     `ready`, or `needs changes` with findings of severity `should` or `nit` only. Then the PR
+     review has stored its comments (`<stamp>_pr-review-comments.json`), posted nothing and
+     skipped the security review, and its **Outcome** says `code review: continue`.
+  3. Structure ok: run `odoo-code-review` with the **same** `args` (same `pr`, `mode`, `version`,
+     `repo`), `tracker_issue=...` and the same feedback, in its own fresh subagent. It merges
+     the stored comments into one GitHub review (draft or full per the block's mode), runs the
+     one security review of the head, and writes its own log in the same `pr-<n>` folder.
+  4. Structure not ok (a `blocker`, or the verdict `blocked`): no code review. The PR review
+     has already delivered its review itself and run the security review (**Outcome**:
+     `code review: skipped, structural blockers`). Fixing the structure is the author's job
+     first; a functional review of a PR whose CI is red or whose commits will change wastes
+     the reviewer's time.
+
+  The block's `mode` applies to both skills: `mode=plan` gives two plan files and no GitHub
+  writes, as usual. A `feedback` comment that asks for the structural review alone ("structure
+  only", "no code review yet") narrows the run to a standalone PR review: tell it no code
+  review follows, and it delivers its review and runs the security review itself. A block whose `skill` is `odoo-code-review` runs that skill alone, as
+  before.
 - Continue the earlier work, do not redo it: when `last_run` names a branch, draft PR or
   pending review, or `prs` lists PRs linked to the issue, the next step builds on it (new
   commits on the same branch, the same PR).
@@ -248,6 +274,11 @@ what was done, the result with links (branch, PR, pending review, plan), questio
 next step, and the local log path. Security findings appear as counts plus links to their tracker issues (only a private or
 internal tracker has them, odoo-task-core section 7); never their details. A plan-mode result (a markdown plan) goes into the collapsed
 details of the report, so the human can review it on the issue.
+
+A review chain writes **one** report for both skills: `skill` reads
+`odoo-pr-review + odoo-code-review`, or `odoo-pr-review (code review skipped: structural
+blockers)` with the blockers in one line each; the result links the single GitHub review (or
+the two plan files) and both task logs.
 
 Every PR the run opened is linked with the issue (odoo-task-core 6.4); the task skill does it
 right after creating the PR. Check `tracker-issue`'s `prs` against the PRs in the result and
@@ -262,7 +293,10 @@ AUTOMATION tracker-move --issue <n> --stage human_review
 
 Propose the natural next step: after a plan, the same task in `draft`; after a draft PR or
 pending review, the step that addresses the review feedback (same branch) or `none` when the
-human only needs to publish or merge; after questions, the same task again. Write `mode=draft`
+human only needs to publish or merge; after questions, the same task again; after a review
+chain stopped on structural blockers, `odoo-pr-review` again on the same PR (it continues into
+the code review once the structure is ok) for when the author has fixed them, which usually
+means Waiting (below). Write `mode=draft`
 at most, never `full`. When nothing is left to do, set `status=proposed` with
 `skill: none` and say "move to Done if you agree" in the report.
 

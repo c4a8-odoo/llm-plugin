@@ -206,7 +206,11 @@ manifest version bumped by hand; commit title tagged `[IMP]` for a bug fix.
 Per mode exactly as `odoo-task-core` section 9 describes. In a combined run (this skill
 followed by `odoo-code-review` on the same PR) store your comments as
 `<stamp>_pr-review-comments.json` in the log folder and leave the GitHub review to the code
-review; standalone, create or submit the review yourself.
+review; standalone, create or submit the review yourself. In a gated combined run (the
+orchestrator's review chain: the code review follows only when the structure is ok) apply the
+gate of `odoo-task-core` `references/pr-review-frame.md` 9.5: no blocker, store and hand on
+(`code review: continue`); a blocker, deliver yourself (`code review: skipped, structural
+blockers`).
 
 **Follow-ups** suggests `odoo-code-review` when it did not run in the same session, and
 `odoo-module-improvement` for work the automation could do (for example "pre-commit repair" or
