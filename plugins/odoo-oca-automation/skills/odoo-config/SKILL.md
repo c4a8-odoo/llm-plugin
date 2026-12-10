@@ -168,7 +168,10 @@ one issue of its version at a time.
 4. Tell the user what the API cannot set up and they may want in the project's **Workflows**
    settings: "Item closed" sets Done (on by default), "Auto-add to project" for the tracker
    repository with status New. Neither is required: `odoo-orchestrator` runs `tracker-sync`,
-   which puts unstaged open issues into New and keeps Done and closed issues in step.
+   which puts open issues without any Status into New and keeps Done and closed issues in
+   step. **Backlog** (postponed) and **Out of Scope** (not for the AI) options, or any other
+   the user adds, are fine: their issues are parked and the orchestrator never moves them. The
+   user adds them by hand in the project's Status field when they want somewhere to park work.
 
 Non-interactive: use `tracker=`, `project=` and `create_project=<title>` from the arguments
 only; create or change nothing on GitHub without `create_project`, and never create the

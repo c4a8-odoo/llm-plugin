@@ -1,7 +1,7 @@
 {
   "name": "odoo-oca-automation",
   "description": "Odoo automations to support OCA work.",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "author": {
     "name": "Christopher Rogos"
   },

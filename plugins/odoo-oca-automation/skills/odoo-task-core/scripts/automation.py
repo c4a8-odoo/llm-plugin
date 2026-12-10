@@ -80,8 +80,9 @@ with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] 
   tracker-set-task --issue N --set key=value ...: edit the task block in the issue body; the
                   task-block labels (version:, task:, repo:, needs-triage) follow the new block
   tracker-comment --issue N (--body .. | --body-file F) [--run]: --run marks an AI run report
-  tracker-sync    [--dry-run] [--version V [--triage]]: open issues without a stage -> new; closed ->
-                  done; done but open -> close; with --version only that runner's issues
+  tracker-sync    [--dry-run] [--version V [--triage]]: open issues without any Status -> new
+                  (a Status outside the stages, such as Backlog or Out of Scope, is kept);
+                  closed -> done; done but open -> close; with --version only that runner's issues
   orchestrator-lock acquire|update|release|status --version V [--issue N] [--timeout-hours 6]:
                   one AI run per Odoo version on this machine
 
@@ -1347,14 +1348,18 @@ def cmd_tracker_sync(args):
     items = {i["number"]: i for i in project_items(project, t) if i["type"] == "Issue" and i["repo"] and i["repo"].lower() == t["github"].lower()}
     issues = json.loads(gh_run(["issue", "list", "--repo", t["github"], "--state", "open", "--limit", "1000",
                                 "--json", "number,title,body"]))
-    actions, ignored = [], 0
+    actions, ignored, parked = [], 0, {}
     open_numbers = {i["number"] for i in issues}
     for issue in issues:
         item = items.get(issue["number"])
         if not runner_takes(args, t, item["version"] if item else issue_version(issue.get("body"), t["versions"])):
             ignored += 1
             continue
-        if not item or not item["stage"]:
+        if item and item["stage_name"] and not item["stage"]:
+            # a Status outside the stages (Backlog, Out of Scope, ...) was set by a person: parked, left alone
+            parked[item["stage_name"]] = parked.get(item["stage_name"], 0) + 1
+            continue
+        if not item or not item["stage_name"]:
             actions.append({"number": issue["number"], "do": "set new", "title": issue["title"]})
             if not args.dry_run:
                 set_stage(project, t, item["item_id"] if item else ensure_item(project, t, issue["number"]), "new")
@@ -1370,7 +1375,7 @@ def cmd_tracker_sync(args):
             actions.append({"number": n, "do": "done -> close issue", "title": item["title"]})
             if not args.dry_run:
                 gh_run(["issue", "close", str(n), "--repo", t["github"]])
-    result = {"dry_run": args.dry_run, "actions": actions}
+    result = {"dry_run": args.dry_run, "actions": actions, "kept_other_status": parked}
     if args.version is not None:
         result.update({"version": runner_version(t, args.version), "ignored_other_versions": ignored})
     print(json.dumps(result, indent=2))

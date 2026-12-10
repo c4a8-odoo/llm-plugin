@@ -1,6 +1,6 @@
 ---
 name: odoo-orchestrator
-description: Work the Odoo/OCA automation queue on the tracker project configured in .odoo-automation.yml as a runner for one Odoo version - one issue per version at a time, issues of every other version ignored - take the topmost issue of the runner's version from the "AI Queue" stage, run the task skill its task block names (pr-review, code-review, module-migration, commit-porting, module-improvement) with the human feedback given since the last run and without any scope check (every tracker issue is in scope), report the result on the issue and move it to "Human Review"; watches the issues a human parked in "Waiting" and moves them to "AI Queue" when a person (not a bot) gives feedback on their linked PRs; also triages free-text issues into a task block and keeps the board and issue states of its version in sync. Use when the user asks to process, run or work the queue, start the next AI task, run the orchestrator, check what the AI should do next, or when a scheduled automation drives the tracker.
+description: Work the Odoo/OCA automation queue on the tracker project configured in .odoo-automation.yml as a runner for one Odoo version - one issue per version at a time, issues of every other version ignored - take the topmost issue of the runner's version from the "AI Queue" stage, run the task skill its task block names (pr-review, code-review, module-migration, commit-porting, module-improvement) with the human feedback given since the last run and without any scope check (every tracker issue is in scope), report the result on the issue and move it to "Human Review"; watches the issues a human parked in "Waiting" and moves them to "AI Queue" when a person (not a bot) gives feedback on their linked PRs; also triages free-text issues into a task block and keeps the board and issue states of its version in sync, leaving issues a human parked in "Backlog" or "Out of Scope" untouched. Use when the user asks to process, run or work the queue, start the next AI task, run the orchestrator, check what the AI should do next, or when a scheduled automation drives the tracker.
 ---
 
 # Odoo automation orchestrator
@@ -43,6 +43,14 @@ its linked PRs:
 | Human Review | human | the AI finished a step, asks questions, or failed; the human answers in a comment and moves it back to AI Queue, to Waiting, or to Done |
 | Waiting | orchestrator (or human) | approved to continue once the linked PRs get feedback from a person; the task block holds the step that addresses it |
 | Done | - | closed; nothing left to do |
+| Backlog (optional) | human | postponed; a human picks it up later and moves it to New or AI Queue. Not one of the managed stages: the orchestrator never moves an issue into or out of it |
+| Out of Scope (optional) | human | kept open but not for the AI (handled elsewhere, or not to be done by this automation). Not one of the managed stages: the orchestrator never moves an issue into or out of it |
+
+**Backlog** and **Out of Scope** (and any other Status option a human adds to the board) are
+outside the AI's flow. An issue a human put there is parked: it does not count as waiting for
+the user, does not block New or the AI Queue, is never picked, triaged, commented on or edited,
+and stays exactly where it is until a human moves it. Only an open issue with **no Status at
+all** is put into New by `tracker-sync`. (A parked issue that gets closed still moves to Done.)
 
 Rules that hold in every run:
 
@@ -50,7 +58,8 @@ Rules that hold in every run:
   proposal, and never starts work on an issue that is not in AI Queue. The one move into AI
   Queue it makes is out of **Waiting**: a human parked the issue there, which approves its task
   block for the moment a person responds on a linked PR. The AI never moves anything into
-  Waiting.
+  Waiting, and never moves an issue into or out of **Backlog**, **Out of Scope** or another
+  Status outside the six stages, not even to New.
 - **One run per Odoo version.** Every orchestrator run is a *runner* for one Odoo version (its
   `version` argument: the version its workspace and Odoo are set up for). It picks only issues
   of that version and starts a run only when AI Working holds no other issue of that version;
@@ -109,7 +118,9 @@ AUTOMATION tracker-sync --version <version> [--triage]   # skip with sync=false;
 ```
 
 `tracker-sync --version` touches only the runner's issues (`ignored_other_versions` counts the
-rest); the issues of other versions are synced by their own runners.
+rest); the issues of other versions are synced by their own runners. It puts open issues with
+no Status into New, but leaves an issue with a Status outside the stages (Backlog, Out of
+Scope) where it is and only counts it per Status in `kept_other_status`.
 
 Check first that the workspace fits the runner's version: `find-odoo` reports an `odoo-bin` of
 that version (or the configuration's `workspace.odoo_bin` is one). A runner whose workspace runs
@@ -170,8 +181,9 @@ Take `next`, or the `issue` argument. An `issue` of another version (its `versio
 the version `tracker-list` reports) is ignored: change nothing on it, say "issue #<n> is for
 <its version>, not <version>: ignored", release the lock and stop. Empty queue for this
 version: release the lock and report "queue empty for <version>" with the counts per stage of
-this version and its issues waiting in New and Human Review (those need the user). Then claim
-it, before any other work:
+this version and its issues waiting in New and Human Review (those need the user); Backlog and
+Out of Scope issues are parked, not waiting: give only their count. Then claim it, before any
+other work:
 
 ```bash
 AUTOMATION tracker-claim --issue <n> --version <version> [--triage]   # exit 3: refused or ignored
@@ -283,4 +295,6 @@ which PR, or no open PR). Per processed issue: number, title, the skill that ran
 and the link to the report.
 Then the board state of the runner's version (and of unversioned issues with `triage=true`):
 counts per stage, and its issues waiting for the user (New and Human Review), oldest first.
+Backlog and Out of Scope issues appear as a count per Status only (`kept_other_status`), never
+in the waiting list.
 Issues of other versions are not listed.
