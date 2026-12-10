@@ -206,8 +206,14 @@ So in a `[MIG]` review every finding is sorted before it is written down.
    ```
 
    ```bash
-   AUTOMATION tracker-create --title "[<source_version>] <module>: <summary>" --body-file issue.md --key <repo>/<module>/<source_version>/<slug>
+   AUTOMATION tracker-create --title "[<source_version>] <module>: <summary>" --body-file issue.md --key <repo>/<module>/<source_version>/<slug> \
+     --origin <pr-review|code-review> --label <bug|enhancement|documentation|tests|refactor> --severity <blocker|should|nit>
    ```
+
+   The task block gives the issue `version:<source_version>`, `task:module-improvement` and
+   `repo:<repo>`; `--origin` is the review that found it, the kind label follows the commit tag
+   of the fix and `--severity` the severity it would have had in the review (odoo-task-core
+   section 2b, "Labelling issues").
 
    For a bug fix the migrator included, the issue says so and points to the PR commit that
    carries the fix. `created: false` means the issue is already tracked: add the new migration

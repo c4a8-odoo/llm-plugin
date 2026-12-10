@@ -99,10 +99,11 @@ scanning its checkouts and Odoo setup and asking what it cannot decide. Every
 task reads it through `odoo-task-core` (`automation.py config-show`):
 
 - explicit arguments > scope entry > `defaults` > built-in defaults;
-- with a `scope` key, general automations (reviews without a module, discovery
-  and batch runs) only touch the listed repositories, modules, versions and task
-  types (non-interactive runs outside it end as `skipped`; interactive ones ask
-  once); a module named explicitly is never limited by the scope;
+- with a `scope` key, discovery jobs (runs that look for work themselves, such
+  as batch migrations or porting discovery) only touch the listed repositories,
+  modules, versions and task types (non-interactive runs outside it end as
+  `skipped`; interactive ones ask once); work that is given, every tracker
+  issue, a named PR or a named module, is never limited by the scope;
 - `versions` defines aliases, so `version=next source_version=current` works;
 - `workspace` holds `odoo_bin`, `odoo_config`, `test_database`, `test_args`,
   `commit_rules`, `pr_template` and `notes`; never secrets.
@@ -133,13 +134,21 @@ New ──human──▶ AI Queue ──orchestrator──▶ AI Working ──r
   Working**, guarded by a local lock per version and a re-check on the board;
   runners of different versions work in parallel, and issues without a version
   go to the runner started with `triage=true` (default: the `current` version).
+  A runner ignores the issues of every other version: it never claims,
+  comments on, moves or syncs them. Every issue it runs is in scope: the
+  configuration's `scope` is not checked for tracker issues.
   `runs=all` keeps going until its version's queue is empty.
 - In **Human Review** the human answers or reviews the result (branch, draft PR,
   pending review, plan) and moves the issue back to **AI Queue** for the next
   step or to **Done**. The AI never moves anything to Done and never raises the
   mode above `draft` on its own.
 - Task skills create issues for work they find but must not do in the same
-  run, such as the source-version issues of a migration review.
+  run, such as the source-version issues of a migration review. Every new
+  issue is labelled: `version:`, `task:` and `repo:` from its task block (or
+  `needs-triage`), `origin:` for the run that found it, a kind label (`bug`,
+  `enhancement`, `documentation`, `tests`, `refactor`) and `severity:` for
+  findings. The triage runner swaps `needs-triage` for the labels of the task
+  block it writes.
 - Security findings become issues labelled `security` only when the tracker
   repository is private or internal; with a public tracker they stay local.
 

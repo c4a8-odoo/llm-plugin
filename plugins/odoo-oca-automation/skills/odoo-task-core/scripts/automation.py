@@ -28,12 +28,13 @@ example a dev volume with odoo/, enterprise/ and an addons superproject).
               adds DIR to .git/info/exclude of the repository that contains it, unless git
               already ignores it; local only, nothing is committed
   config-show [--config FILE] [--repo R | --github OWNER/REPO] [--module M[,M] | --candidates M[,M]] [--task T]
-              [--version V|current|next|..] [--check]
+              [--version V|current|next|..] [--discovery] [--tracker-issue OWNER/REPO#N] [--check]
               prints JSON: the configuration file found (from the current folder upwards), the
               settings that apply to that repo (defaults merged with its scope entry), the
               workspace settings, the resolved version alias, and whether the run is in scope
-              (the scope limits general tasks only: an explicit --module is always in scope, while
-              --candidates, the modules a task found itself, are checked one by one);
+              (the scope limits discovery jobs only, --discovery or --candidates: the modules a
+              discovery job found itself are checked one by one; work from a tracker issue, a
+              named PR or an explicit --module is always in scope);
               --check exits 1 when the file has errors
   scan-workspace [--root DIR] [--modules] [--no-gh]
               prints JSON: every git checkout of the workspace (submodules included) with its
@@ -50,16 +51,22 @@ with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] 
                   version of its task block (target version, aliases resolved)
   tracker-next    --version V [--triage]: for a runner of one Odoo version: its item in AI Working
                   and the topmost AI Queue item of that version (unversioned ones with --triage)
-  tracker-claim   --issue N: AI Queue -> AI Working, undone when another issue of the same version
-                  is already in AI Working (exit 3); at most one per version
+  tracker-claim   --issue N [--version V [--triage]]: AI Queue -> AI Working, undone when another
+                  issue of the same version is already in AI Working (exit 3); at most one per
+                  version; an issue of another version than the runner's is ignored (exit 3)
   tracker-issue   --issue N: body, parsed task block, key, runs so far, human feedback since the last run, stage
   tracker-create  --title T (--body .. | --body-file F) [--key K] [--stage new] [--label L ...]
-                  [--security] [--require-private]: one issue per key; --security labels it with
-                  tracker.security_label and refuses a public tracker
+                  [--origin TASK] [--severity S] [--security] [--require-private]: one issue per
+                  key, labelled from its task block (version:<v>, task:<task>, repo:<repo>, or
+                  needs-triage) plus origin:<task>, severity:<s> and every --label (existing labels
+                  reused, missing ones created); --security labels it with tracker.security_label
+                  and refuses a public tracker
   tracker-move    --issue N --stage S (done closes the issue, leaving done reopens it)
-  tracker-set-task --issue N --set key=value ...: edit the task block in the issue body
+  tracker-set-task --issue N --set key=value ...: edit the task block in the issue body; the
+                  task-block labels (version:, task:, repo:, needs-triage) follow the new block
   tracker-comment --issue N (--body .. | --body-file F) [--run]: --run marks an AI run report
-  tracker-sync    [--dry-run]: open issues without a stage -> new; closed -> done; done but open -> close
+  tracker-sync    [--dry-run] [--version V [--triage]]: open issues without a stage -> new; closed ->
+                  done; done but open -> close; with --version only that runner's issues
   orchestrator-lock acquire|update|release|status --version V [--issue N] [--timeout-hours 6]:
                   one AI run per Odoo version on this machine
 
@@ -583,8 +590,25 @@ STAGE_STYLE = {
     "human_review": ("ORANGE", "AI finished a step or has questions; a human reviews and decides"),
     "done": ("GREEN", "No further action; the issue is closed"),
 }
-TRACKER_KEYS = {"github", "project_owner", "project", "status_field", "stages", "lock_timeout_hours", "security_label"}
-LABEL_STYLE = {"security": ("B60205", "Security finding (odoo-security-review); private tracker only")}
+TRACKER_KEYS = {"github", "project_owner", "project", "status_field", "stages", "lock_timeout_hours", "security_label", "labels"}
+TRIAGE_LABEL = "needs-triage"
+LABEL_STYLE = {
+    "security": ("B60205", "Security finding (odoo-security-review); private tracker only"),
+    TRIAGE_LABEL: ("FBCA04", "No task block or no version yet: the triage runner writes one"),
+    "bug": ("D73A4A", "Something does not work: a [FIX]"),
+    "enhancement": ("A2EEEF", "New feature or improvement: an [IMP] or [ADD]"),
+    "documentation": ("0075CA", "README or usage documentation: a [DOC]"),
+    "tests": ("BFD4F2", "Missing or weak tests"),
+    "refactor": ("D4C5F9", "Code change without a behaviour change: a [REF]"),
+}
+LABEL_PREFIX_STYLE = {
+    "version:": ("1D76DB", "Odoo version the change lands on (version= of the task block)"),
+    "task:": ("5319E7", "Task skill the task block runs"),
+    "repo:": ("C5DEF5", "Repository the task works on"),
+    "origin:": ("C2E0C6", "Automation run that found the work"),
+    "severity:": ("D93F0B", "Severity the finding was given"),
+}
+ORIGINS = TASKS + ("security-review", "orchestrator")
 TASK_START, TASK_END = "<!-- odoo-automation:task -->", "<!-- /odoo-automation:task -->"
 RUN_MARK = "<!-- odoo-automation:run -->"
 KEY_RE = re.compile(r"<!-- odoo-automation:key=(\S+) -->")
@@ -629,6 +653,7 @@ def load_tracker(args):
             "stages": {**DEFAULT_STAGES, **(t.get("stages") or {})},
             "lock_timeout_hours": float(t.get("lock_timeout_hours") or 6),
             "security_label": str(t.get("security_label") or "security"),
+            "labels": t.get("labels") is not False,
             "versions": config_versions(path)}
 
 
@@ -646,16 +671,41 @@ def issue_version(body, versions):
     """Odoo version an issue's task block targets: `version=` in its args (or a `version:` line),
     aliases resolved; None for an issue without a task block or without a version."""
     task = parse_task_block(body or "") or {}
-    value = task.get("version")
-    if not value:
-        try:
-            tokens = shlex.split(task.get("args") or "")
-        except ValueError:
-            tokens = (task.get("args") or "").split()
-        value = next((tok.split("=", 1)[1] for tok in tokens if tok.startswith("version=")), None)
+    value = task.get("version") or task_args(task).get("version")
     if not value:
         return None
     return versions.get(value, value)
+
+
+def task_args(task):
+    """The key=value tokens of a task block's `args` line, as a dict."""
+    text = (task or {}).get("args") or ""
+    try:
+        tokens = shlex.split(text)
+    except ValueError:
+        tokens = text.split()
+    return dict(tok.split("=", 1) for tok in tokens if "=" in tok)
+
+
+def task_labels(t, body):
+    """Labels an issue gets from its task block (tracker.labels, default on): version:<version>
+    (aliases resolved), task:<task> for the skill it runs, repo:<repo>; needs-triage when the
+    issue has no task block or its block names no version."""
+    if not t["labels"]:
+        return []
+    task = parse_task_block(body or "")
+    if not task:
+        return [TRIAGE_LABEL]
+    version = issue_version(body, t["versions"])
+    labels = [f"version:{version}" if version else TRIAGE_LABEL]
+    skill = (task.get("skill") or "").strip()
+    name = skill[len("odoo-"):] if skill.startswith("odoo-") else skill
+    if name in TASKS:
+        labels.append(f"task:{name}")
+    repo = task_args(task).get("repo") or task.get("repo")
+    if repo:
+        labels.append(f"repo:{repo}")
+    return labels
 
 
 PROJECT_Q = """query($owner:String!,$number:Int!,$field:String!){ repositoryOwner(login:$owner){ id
@@ -862,6 +912,15 @@ def runner_version(t, value):
     return None if str(value).lower() == "none" else t["versions"].get(value, value)
 
 
+def runner_takes(args, t, issue_version_):
+    """Whether a runner (--version, --triage) handles an issue of this version; without --version
+    every issue counts. A runner ignores every issue of another version."""
+    if getattr(args, "version", None) is None:
+        return True
+    version = runner_version(t, args.version)
+    return issue_version_ == version or (getattr(args, "triage", False) and issue_version_ is None)
+
+
 def cmd_tracker_next(args):
     """What a runner for one Odoo version may do next: its version's item in AI Working (a run in
     progress or an interrupted one) and the topmost AI Queue item of its version."""
@@ -891,6 +950,11 @@ def cmd_tracker_claim(args):
     n = issue_number(args.issue)
     items = [i for i in project_items(project, t) if i["type"] == "Issue"]
     item = next((i for i in items if i["number"] == n), None)
+    if item and not runner_takes(args, t, item["version"]):
+        print(json.dumps({"claimed": False, "ignored": True,
+                          "reason": f"issue #{n} is for version {item['version'] or 'none (triage)'}, "
+                                    f"not {runner_version(t, args.version)}: ignored by this runner"}, indent=2))
+        sys.exit(3)
     if not item or item["stage"] != "ai_queue":
         print(json.dumps({"claimed": False, "reason": f"issue #{n} is not in AI Queue"}, indent=2))
         sys.exit(3)
@@ -908,7 +972,8 @@ def cmd_tracker_issue(args):
     t = load_tracker(args)
     n = issue_number(args.issue)
     data = json.loads(gh_run(["issue", "view", str(n), "--repo", t["github"], "--json",
-                              "number,title,body,state,url,comments,updatedAt"]))
+                              "number,title,body,state,url,comments,updatedAt,labels"]))
+    data["labels"] = [l["name"] for l in data.get("labels") or []]
     comments = data.pop("comments") or []
     last_run = max((i for i, c in enumerate(comments) if RUN_MARK in (c.get("body") or "")), default=None)
     since = comments[last_run + 1:] if last_run is not None else comments
@@ -932,15 +997,35 @@ def tracker_visibility(t):
     return out.strip().lower()
 
 
-def ensure_label(t, name):
-    existing = json.loads(gh_run(["label", "list", "--repo", t["github"], "--limit", "500", "--json", "name"]))
-    if any(l["name"].lower() == name.lower() for l in existing):
-        return False
-    color, desc = LABEL_STYLE.get(name, ("C5DEF5", "odoo-oca-automation"))
-    if name == t.get("security_label"):
-        color, desc = LABEL_STYLE["security"]
-    gh_run(["label", "create", name, "--repo", t["github"], "--color", color, "--description", desc])
-    return True
+def label_style(t, name):
+    key = name.lower()
+    if key == str(t.get("security_label")).lower():
+        return LABEL_STYLE["security"]
+    if key in LABEL_STYLE:
+        return LABEL_STYLE[key]
+    return next((style for prefix, style in LABEL_PREFIX_STYLE.items() if key.startswith(prefix)),
+                ("EDEDED", "odoo-oca-automation"))
+
+
+def ensure_labels(t, names):
+    """The tracker repository's labels for `names`: an existing label is reused under its own
+    spelling (case ignored), a missing one is created. Returns (labels, created)."""
+    existing = {l["name"].lower(): l["name"] for l in
+                json.loads(gh_run(["label", "list", "--repo", t["github"], "--limit", "1000", "--json", "name"]))}
+    labels, created = [], []
+    for name in names:
+        name = str(name or "").strip()
+        if not name:
+            continue
+        if name.lower() not in existing:
+            color, desc = label_style(t, name)
+            gh_run(["label", "create", name, "--repo", t["github"], "--color", color, "--description", desc])
+            existing[name.lower()] = name
+            created.append(name)
+        name = existing[name.lower()]
+        if name not in labels:
+            labels.append(name)
+    return labels, created
 
 
 def cmd_tracker_create(args):
@@ -950,10 +1035,6 @@ def cmd_tracker_create(args):
         if visibility not in ("private", "internal"):
             print(json.dumps({"created": False, "refused": f"tracker {t['github']} is {visibility}: not for this content"}, indent=2))
             sys.exit(4)
-    labels = list(args.label or [])
-    if args.security:
-        labels.append(t["security_label"])
-    created_labels = [name for name in labels if ensure_label(t, name)]
     body = read(args.body_file) if args.body_file else (args.body or "")
     if args.key:
         out = gh_run(["issue", "list", "--repo", t["github"], "--state", "open", "--limit", "1000",
@@ -965,6 +1046,14 @@ def cmd_tracker_create(args):
                 return
         if f"odoo-automation:key={args.key}" not in body:
             body = body.rstrip() + f"\n\n<!-- odoo-automation:key={args.key} -->\n"
+    wanted = task_labels(t, body) + list(args.label or [])
+    if args.origin:
+        wanted.append(f"origin:{args.origin}")
+    if args.severity:
+        wanted.append(f"severity:{args.severity.strip().lower()}")
+    if args.security:
+        wanted.append(t["security_label"])
+    labels, created_labels = ensure_labels(t, wanted)
     label_args = [arg for name in labels for arg in ("--label", name)]
     url = gh_run(["issue", "create", "--repo", t["github"], "--title", args.title, "--body-file", "-", *label_args],
                  body).strip().splitlines()[-1]
@@ -997,7 +1086,8 @@ def cmd_tracker_move(args):
 def cmd_tracker_set_task(args):
     t = load_tracker(args)
     n = issue_number(args.issue)
-    body = json.loads(gh_run(["issue", "view", str(n), "--repo", t["github"], "--json", "body"]))["body"] or ""
+    issue = json.loads(gh_run(["issue", "view", str(n), "--repo", t["github"], "--json", "body,labels"]))
+    body = old_body = issue["body"] or ""
     task = parse_task_block(body) or {}
     for pair in args.set or []:
         key, _, value = pair.partition("=")
@@ -1005,8 +1095,22 @@ def cmd_tracker_set_task(args):
     block = render_task_block(task)
     start, end = body.find(TASK_START), body.find(TASK_END)
     body = body[:start] + block + body[end + len(TASK_END):] if start >= 0 and end > start else block + "\n\n" + body
-    gh_run(["issue", "edit", str(n), "--repo", t["github"], "--body-file", "-"], body)
-    print(json.dumps({"number": n, "task": task}, indent=2))
+    edit = ["issue", "edit", str(n), "--repo", t["github"], "--body-file", "-"]
+    result = {"number": n, "task": task}
+    if t["labels"]:
+        # keep the task-block labels in step with the block: drop those the old block gave and the
+        # new one does not, add the new ones; labels set by hand are left alone
+        current = {l["name"].lower(): l["name"] for l in issue.get("labels") or []}
+        new_labels = task_labels(t, body)
+        keep = {l.lower() for l in new_labels}
+        remove = [current[l.lower()] for l in task_labels(t, old_body) if l.lower() not in keep and l.lower() in current]
+        add, created = ensure_labels(t, [l for l in new_labels if l.lower() not in current])
+        edit += [arg for name in add for arg in ("--add-label", name)]
+        edit += [arg for name in remove for arg in ("--remove-label", name)]
+        result.update({k: v for k, v in (("labels_added", add), ("labels_removed", remove),
+                                          ("labels_created", created)) if v})
+    gh_run(edit, body)
+    print(json.dumps(result, indent=2))
 
 
 def cmd_tracker_comment(args):
@@ -1024,16 +1128,23 @@ def cmd_tracker_sync(args):
     t = load_tracker(args)
     project = get_project(t)
     items = {i["number"]: i for i in project_items(project, t) if i["type"] == "Issue" and i["repo"] and i["repo"].lower() == t["github"].lower()}
-    issues = json.loads(gh_run(["issue", "list", "--repo", t["github"], "--state", "open", "--limit", "1000", "--json", "number,title"]))
-    actions = []
+    issues = json.loads(gh_run(["issue", "list", "--repo", t["github"], "--state", "open", "--limit", "1000",
+                                "--json", "number,title,body"]))
+    actions, ignored = [], 0
+    open_numbers = {i["number"] for i in issues}
     for issue in issues:
         item = items.get(issue["number"])
+        if not runner_takes(args, t, item["version"] if item else issue_version(issue.get("body"), t["versions"])):
+            ignored += 1
+            continue
         if not item or not item["stage"]:
             actions.append({"number": issue["number"], "do": "set new", "title": issue["title"]})
             if not args.dry_run:
                 set_stage(project, t, item["item_id"] if item else ensure_item(project, t, issue["number"]), "new")
-    open_numbers = {i["number"] for i in issues}
     for n, item in items.items():
+        if not runner_takes(args, t, item["version"]):
+            ignored += n not in open_numbers
+            continue
         if n not in open_numbers and item["stage"] != "done":
             actions.append({"number": n, "do": "closed issue -> done", "title": item["title"]})
             if not args.dry_run:
@@ -1042,7 +1153,10 @@ def cmd_tracker_sync(args):
             actions.append({"number": n, "do": "done -> close issue", "title": item["title"]})
             if not args.dry_run:
                 gh_run(["issue", "close", str(n), "--repo", t["github"]])
-    print(json.dumps({"dry_run": args.dry_run, "actions": actions}, indent=2))
+    result = {"dry_run": args.dry_run, "actions": actions}
+    if args.version is not None:
+        result.update({"version": runner_version(t, args.version), "ignored_other_versions": ignored})
+    print(json.dumps(result, indent=2))
 
 
 def cmd_orchestrator_lock(args):
@@ -1127,8 +1241,14 @@ def cmd_config_show(args):
             .replace("{version_major}", (version or "").split(".")[0])
     result["workspace"] = ws
     result["entry"] = entry
-    # scope decision: the scope limits general tasks only; an explicitly given module is never limited
-    if args.module:
+    # scope decision: the scope limits discovery jobs only (runs that look for work themselves);
+    # work from a tracker issue, a named PR or a named module is always in scope
+    discovery = args.discovery or bool(args.candidates)
+    if args.tracker_issue:
+        result.update({"in_scope": True, "reason": f"work from tracker issue {args.tracker_issue}: every issue is in scope"})
+    elif not discovery:
+        result.update({"in_scope": True, "reason": "not a discovery job: scope not applied"})
+    elif args.module and not args.candidates:
         result.update({"in_scope": True, "reason": "module given explicitly: scope not applied"})
     elif "scope" not in cfg:
         result.update({"in_scope": True, "reason": "configuration has no scope: every repo and module allowed"})
@@ -1452,7 +1572,10 @@ def main():
     p.add_argument("--config"); p.add_argument("--root", default=".")
     p.add_argument("--repo"); p.add_argument("--github"); p.add_argument("--task")
     p.add_argument("--module", help="modules the caller named explicitly: the scope is not applied")
-    p.add_argument("--candidates", help="modules the task found itself (PR, discovery): filtered by the scope")
+    p.add_argument("--candidates", help="modules a discovery job found itself: filtered by the scope (implies --discovery)")
+    p.add_argument("--discovery", action="store_true",
+                   help="a discovery job (looks for work itself): the scope applies; without it every task is in scope")
+    p.add_argument("--tracker-issue", help="OWNER/REPO#N the run works on: every tracker issue is in scope")
     p.add_argument("--version"); p.add_argument("--check", action="store_true")
     p.set_defaults(func=cmd_config_show)
     def tracker(name, func):
@@ -1473,11 +1596,17 @@ def main():
     p = tracker("tracker-next", cmd_tracker_next); p.add_argument("--version", required=True)
     p.add_argument("--triage", action="store_true", help="also offer unversioned issues (free text, triage)")
     p = tracker("tracker-claim", cmd_tracker_claim); p.add_argument("--issue", required=True)
+    p.add_argument("--version", help="the runner's Odoo version: an issue of another version is ignored (exit 3)")
+    p.add_argument("--triage", action="store_true", help="the runner also takes issues without a version")
     p = tracker("tracker-issue", cmd_tracker_issue); p.add_argument("--issue", required=True)
     p = tracker("tracker-create", cmd_tracker_create); p.add_argument("--title", required=True)
     p.add_argument("--body"); p.add_argument("--body-file"); p.add_argument("--key")
     p.add_argument("--stage", default="new", choices=list(DEFAULT_STAGES))
-    p.add_argument("--label", action="append", help="label to set; created when missing")
+    p.add_argument("--label", action="append",
+                   help="extra label: the kind of change (bug, enhancement, documentation, tests, refactor) or an "
+                        "existing tracker label that fits; created when missing")
+    p.add_argument("--origin", choices=ORIGINS, help="task run that found the work: adds origin:<task>")
+    p.add_argument("--severity", help="severity of the finding (blocker/should/nit, critical/high/medium/low): adds severity:<level>")
     p.add_argument("--security", action="store_true", help="a security finding: adds tracker.security_label and implies --require-private")
     p.add_argument("--require-private", action="store_true", help="refuse (exit 4) when the tracker repository is public")
     p = tracker("tracker-move", cmd_tracker_move); p.add_argument("--issue", required=True)
@@ -1487,6 +1616,8 @@ def main():
     p = tracker("tracker-comment", cmd_tracker_comment); p.add_argument("--issue", required=True)
     p.add_argument("--body"); p.add_argument("--body-file"); p.add_argument("--run", action="store_true")
     p = tracker("tracker-sync", cmd_tracker_sync); p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--version", help="the runner's Odoo version: only its issues are synced, the others ignored")
+    p.add_argument("--triage", action="store_true", help="with --version: also issues without a version")
     p = sub.add_parser("orchestrator-lock"); p.add_argument("action", choices=["acquire", "update", "release", "status"])
     p.add_argument("--issue"); p.add_argument("--timeout-hours", type=float, default=6)
     p.add_argument("--version", help="the runner's Odoo version: one lock per version")

@@ -1,6 +1,6 @@
 ---
 name: odoo-orchestrator
-description: Work the Odoo/OCA automation queue on the tracker project configured in .odoo-automation.yml as a runner for one Odoo version - one issue per version at a time - take the topmost issue of the runner's version from the "AI Queue" stage, run the task skill its task block names (pr-review, code-review, module-migration, commit-porting, module-improvement) with the human feedback given since the last run, report the result on the issue and move it to "Human Review"; also triages free-text issues into a task block and keeps the board and issue states in sync. Use when the user asks to process, run or work the queue, start the next AI task, run the orchestrator, check what the AI should do next, or when a scheduled automation drives the tracker.
+description: Work the Odoo/OCA automation queue on the tracker project configured in .odoo-automation.yml as a runner for one Odoo version - one issue per version at a time, issues of every other version ignored - take the topmost issue of the runner's version from the "AI Queue" stage, run the task skill its task block names (pr-review, code-review, module-migration, commit-porting, module-improvement) with the human feedback given since the last run and without any scope check (every tracker issue is in scope), report the result on the issue and move it to "Human Review"; also triages free-text issues into a task block and keeps the board and issue states of its version in sync. Use when the user asks to process, run or work the queue, start the next AI task, run the orchestrator, check what the AI should do next, or when a scheduled automation drives the tracker.
 ---
 
 # Odoo automation orchestrator
@@ -45,6 +45,17 @@ Rules that hold in every run:
   checked again on the board (`tracker-claim`), so two runners of the same version on
   different machines cannot both start. A run ends with the issue in Human Review, whatever
   happened.
+- **Issues of another version are ignored.** A runner never claims, runs, comments on, moves,
+  edits, labels or syncs an issue whose version is not its own (an unversioned issue counts as
+  its own only with `triage=true`), whatever stage it is in, and does not list it in its
+  messages. That holds for an `issue` argument too. The helper enforces it: pass the runner's
+  `--version` (and `--triage`) to `tracker-next`, `tracker-claim` and `tracker-sync`.
+- **Every issue is in scope.** The `scope` of the configuration limits only discovery jobs,
+  runs that look for work themselves (odoo-task-core section 2a). An issue in the AI Queue was
+  approved by a human, so it runs whatever repository, module, version or task it names: no
+  scope check in triage, before the run, or inside the task skill, which gets
+  `tracker_issue=` and therefore skips the scope as well. The scope entry's settings
+  (`github`, `fork`, ...) still apply.
 - **The task block is the contract.** The run executes the block's `skill` and `args` as they
   stand in the issue body when the issue reached AI Queue. The AI may write a *proposal* into
   it at the end of a run (`status: proposed`, mode at most `draft`); moving the issue to AI
@@ -65,7 +76,7 @@ the `project` scope; when a call fails for a missing scope, stop and ask the use
 | `version` | the runner's Odoo version (alias allowed): only issues of this version are picked; required | - |
 | `triage` | also pick issues without a version (free text) for triage | `true` when `version` is the configuration's `current` version, else `false` |
 | `runs` | how many queue items to process in this invocation, one after another; `all` until the queue is empty | `1` |
-| `issue` | process this issue instead of the topmost; it must be in AI Queue and of the runner's version | - |
+| `issue` | process this issue instead of the topmost; it must be in AI Queue and of the runner's version, otherwise it is ignored | - |
 | `dry_run` | show what would run, change nothing | `false` |
 | `sync` | run `tracker-sync` first | `true` |
 
@@ -74,9 +85,12 @@ the `project` scope; when a call fails for a missing scope, stop and ask the use
 ```bash
 AUTOMATION config-show --check                # tracker section present and valid
 AUTOMATION tracker-check                      # repo, project, stages, token scope
-AUTOMATION tracker-sync                       # skip with sync=false; --dry-run with dry_run=true
 AUTOMATION orchestrator-lock acquire --version <version> --timeout-hours <tracker.lock_timeout_hours>
+AUTOMATION tracker-sync --version <version> [--triage]   # skip with sync=false; --dry-run with dry_run=true
 ```
+
+`tracker-sync --version` touches only the runner's issues (`ignored_other_versions` counts the
+rest); the issues of other versions are synced by their own runners.
 
 Check first that the workspace fits the runner's version: `find-odoo` reports an `odoo-bin` of
 that version (or the configuration's `workspace.odoo_bin` is one). A runner whose workspace runs
@@ -111,19 +125,21 @@ AUTOMATION tracker-next --version <version> [--triage]   # next: topmost AI Queu
 AUTOMATION tracker-issue --issue <n>
 ```
 
-Take `next` (or the `issue` argument, which must be in AI Queue and of the runner's version).
-Empty queue for this version: release the lock and report "queue empty for <version>" with the
-counts per stage and version, the AI Queue issues of other versions (they wait for their
-runner), and the issues waiting in New and Human Review (those need the user). Then claim it,
-before any other work:
+Take `next`, or the `issue` argument. An `issue` of another version (its `version:` label or
+the version `tracker-list` reports) is ignored: change nothing on it, say "issue #<n> is for
+<its version>, not <version>: ignored", release the lock and stop. Empty queue for this
+version: release the lock and report "queue empty for <version>" with the counts per stage of
+this version and its issues waiting in New and Human Review (those need the user). Then claim
+it, before any other work:
 
 ```bash
-AUTOMATION tracker-claim --issue <n>              # exit 3: another issue of this version is in AI Working
+AUTOMATION tracker-claim --issue <n> --version <version> [--triage]   # exit 3: refused or ignored
 AUTOMATION orchestrator-lock update --version <version> --issue <n>
 ```
 
-A refused claim means another runner of the same version started first: stop without running
-anything.
+Exit 3 with `ignored: true` means the issue is of another version (the board changed since
+`tracker-next`): leave it alone and go back to the top of this step. Exit 3 otherwise means
+another runner of the same version started first: stop without running anything.
 
 With `dry_run=true`, print the item, its task block and the feedback, and stop after releasing
 the lock.
@@ -136,21 +152,25 @@ oldest first), `runs` (earlier runs) and `last_run`.
 - **No task block** (an issue a person wrote as free text): run a **triage** instead of a task.
   Work out which skill and arguments fit, write them into
   the block with `tracker-set-task --set skill=... --set "args=..." --set status=proposed`, ask
-  in the report what the issue leaves open, and go to step 5. Triage changes nothing outside the
-  tracker. A module the issue names is explicit and needs no scope check; modules you infer
-  yourself (the issue names only a repository or a topic) are candidates: check them with
-  `config-show --candidates ...` and propose only those in scope, listing the others in the
-  report.
+  in the report what the issue leaves open, and go to step 5. `tracker-set-task` replaces the
+  issue's `needs-triage` label with the `version:`, `task:` and `repo:` labels of the new block;
+  add a kind label that fits (`gh issue edit <n> --repo <tracker> --add-label bug`, see
+  odoo-task-core section 2b, "Labelling issues") unless a person already labelled the issue.
+  Triage changes nothing outside the tracker, and checks no scope: propose the repositories and
+  modules the issue asks for, whether the configuration's scope lists them or not. Write the
+  version the change lands on into `args`; when it is not this runner's version, the issue
+  goes to Human Review like any triage and is then picked by the runner of that version.
 - **Task block**: check it before running.
   - `skill` must be one of `odoo-pr-review`, `odoo-code-review`, `odoo-module-migration`,
     `odoo-commit-porting`, `odoo-module-improvement` (both review skills together for "review
     this PR"); anything else goes back to Human Review with a question.
-  - Scope: a `module` in the block is explicit (a human approved the block), so the scope is
-    not applied: `config-show --module ...` only supplies the settings. A block without
-    `module` (for example a PR review over the modules the PR touches) is a general task: the
-    task skill checks those modules as `--candidates` and works only on the ones in scope.
+  - No scope check: the issue is in scope whatever it names. `config-show --tracker-issue
+    <owner/repo#n> ...` only supplies the settings (`github`, `fork`, ...) and answers
+    `in_scope: true`. A block without `module` (for example a PR review over the modules the
+    PR touches) works on all of them.
   - Required inputs missing (odoo-task-core section 4): report them as questions.
-- Run the skill with the block's `args` plus `tracker_issue=<owner/repo#n>`, and give it the
+- Run the skill with the block's `args` plus `tracker_issue=<owner/repo#n>` (which also tells
+  it not to apply the scope), and give it the
   `feedback` comments as the human's instructions for this run (answers to earlier questions,
   corrections, review remarks on the previous result). Feedback may narrow or redirect the work
   within the block's arguments; a mode or scope it asks for that the block does not contain
@@ -184,7 +204,9 @@ at most, never `full`. When nothing is left to do, set `status=proposed` with
 
 Follow-up work the task found (for example source-version issues of a migration review, a port
 to another version) becomes new tracker issues in **New** (odoo-task-core section 2b), each
-linked from the report. They wait for a human like every other issue.
+linked from the report and labelled as that section says (`--origin` is the task that found
+the work, plus the kind label and, for a finding, `--severity`). They wait for a human like
+every other issue.
 
 Then release or keep going:
 
@@ -198,5 +220,6 @@ a way that will repeat (gh or git unavailable, missing scope, broken checkout).
 ## 6. Final message
 
 Per processed issue: number, title, the skill that ran, its status and the link to the report.
-Then the board state: counts per stage and version, and the issues waiting for the user (New and Human
-Review), oldest first.
+Then the board state of the runner's version (and of unversioned issues with `triage=true`):
+counts per stage, and its issues waiting for the user (New and Human Review), oldest first.
+Issues of other versions are not listed.

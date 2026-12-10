@@ -71,10 +71,12 @@ or opens issues anywhere but in that private tracker.
    ```
 
    ```bash
-   AUTOMATION tracker-create --security --title "[security][<severity>] <module>: <title>" --body-file issue.md --key security/<repo>/<module>/<version>/<slug of the title>
+   AUTOMATION tracker-create --security --origin security-review --severity <severity> --title "[security][<severity>] <module>: <title>" --body-file issue.md --key security/<repo>/<module>/<version>/<slug of the title>
    ```
 
-   `--security` adds the label and refuses (exit 4, nothing created) when the tracker is public:
+   The issue is labelled `security`, `severity:<severity>`, `origin:security-review` and, from
+   the task block, `version:<version>`, `task:module-improvement` and `repo:<repo>`
+   (odoo-task-core section 2b, "Labelling issues"). `--security` adds the label and refuses (exit 4, nothing created) when the tracker is public:
    then the finding stays local only, and the report says so. `created: false` means the
    finding is already tracked: comment on that issue only when something changed (new PR where
    it shows up, fixed by this PR). Add the issue URL to the report next to the finding. A

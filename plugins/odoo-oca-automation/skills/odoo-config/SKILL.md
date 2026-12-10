@@ -9,8 +9,9 @@ This skill writes one file, `.odoo-automation.yml`, at the root of the working r
 task skills (`odoo-pr-review`, `odoo-code-review`, `odoo-module-migration`,
 `odoo-commit-porting`, `odoo-module-improvement`, `odoo-security-review`) read it through
 `odoo-task-core` section 2a: it fills in every input the caller leaves out and limits
-general automations (reviews without a module, discovery and batch runs) to the repositories and
-modules listed under `scope`; a module named explicitly is never limited by it. Explicit task arguments always
+discovery jobs (runs that look for work themselves, such as batch migrations or porting
+discovery) to the repositories and modules listed under `scope`. Work that is given, a tracker
+issue, a named PR or a named module, is never limited by it. Explicit task arguments always
 win over it.
 
 It is not a task skill: no run mode, no task log, no security review. It changes the configuration file and, only after the user agreed, the tracker
@@ -189,7 +190,7 @@ indentation level.
 
 ```bash
 AUTOMATION config-show --check
-AUTOMATION config-show --repo <one scope entry> --candidates <one of its modules> --task module-migration --version next
+AUTOMATION config-show --repo <one scope entry> --discovery --candidates <one of its modules> --task module-migration --version next
 ```
 
 Fix every error; mention warnings. The final message gives the file path, the number of scope

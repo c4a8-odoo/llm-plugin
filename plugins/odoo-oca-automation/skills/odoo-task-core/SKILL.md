@@ -75,8 +75,8 @@ recorded it, and assumes one version below the target when the history does not 
 (`references/pr-review-frame.md` 9.7 step 1).
 
 For `pr`-driven tasks (`pr-review`, `code-review`) `module` may be left out; it is then the set
-of modules the PR touches, all of them reviewed that the scope allows (section 2a: they are
-candidates, not explicit modules). When `module` is given, only those modules are
+of modules the PR touches, all of them reviewed (a named PR is not a discovery job, so the
+scope does not apply, section 2a). When `module` is given, only those modules are
 reviewed; other modules the PR touches are mentioned in the log but not reviewed. Section 9
 describes the frame both review skills share.
 
@@ -90,7 +90,9 @@ from the arguments and the defaults above.
 At the start of every task, after parsing the arguments:
 
 ```bash
-AUTOMATION config-show --repo <repo> [--github <github>] [--module <module> | --candidates <modules>] --task <task> --version <version>
+AUTOMATION config-show --repo <repo> [--github <github>] [--module <module>] --task <task> --version <version> [--tracker-issue <owner/repo#n>]
+# discovery jobs only:
+AUTOMATION config-show --repo <repo> [--github <github>] --discovery [--candidates <modules>] --task <task> --version <version>
 ```
 
 It finds the file from the current folder upwards (`config` is null when there is none) and
@@ -104,18 +106,22 @@ prints `effective` (the defaults merged with the repo's scope entry), `workspace
 - **Version aliases**: `version`, `source_version` and a scope entry's `odoo_version` may be
   `current`, `next` or `previous` (or any other name under `versions`); `config-show` resolves
   them. A run with an alias but no configuration is a missing input (section 4).
-- **Scope applies to general tasks only.** A module the caller names explicitly (`module=`
-  as an argument, or in the task block of a tracker issue) is always worked on, whatever the
-  scope says: pass it as `--module`, and `config-show` answers `in_scope: true` without
-  checking. The scope limits only the modules a task picks itself: the modules a PR touches
-  when a review has no `module`, the modules a discovery or batch run iterates over, the
-  modules a triage proposes. Pass those as `--candidates`; with a `scope` key, only the
-  repositories, modules, versions and task types listed there are worked on, the others are
-  listed in the log as skipped. `in_scope: false` (no candidate allowed) means: non-interactive
-  run, finish with a log of status `skipped` and the `reason`; interactive session, ask once
-  whether to run anyway for this one request (the answer does not change the file). Without a
-  `scope` key there is no restriction. The settings of a scope entry (`github`, `fork`, ...)
-  apply in every case.
+- **Scope applies to discovery jobs only.** A discovery job looks for work itself instead of
+  being given it: a run that iterates over repositories or modules to find what to do (modules
+  not yet migrated to a version, merged PRs missing on another version, a porting run without
+  `commits`, any batch run over "all modules"). Only such a run passes `--discovery`, and the
+  modules it found as `--candidates`; with a `scope` key, only the repositories, modules,
+  versions and task types listed there are worked on, the others are listed in the log as
+  skipped. `in_scope: false` (no candidate allowed) means: non-interactive run, finish with a
+  log of status `skipped` and the `reason`; interactive session, ask once whether to run anyway
+  for this one request (the answer does not change the file). Without a `scope` key there is no
+  restriction.
+
+  Everything else is in scope, whatever the scope lists: **every tracker issue** (a run with
+  `tracker_issue`, whether its block names a module or not, and even when its task is itself a
+  discovery: pass `--tracker-issue`), a PR the caller names (all modules it touches), a module
+  the caller names (`--module`). `config-show` then answers `in_scope: true` without checking.
+  The settings of a scope entry (`github`, `fork`, ...) apply in every case.
 - **Workspace**: `workspace.odoo_bin`, `odoo_config`, `test_database` and `test_args` are the
   test setup of section 6.3; `commit_rules` and `pr_template` are the repository's own rules
   (section 6.4); read `notes` before starting.
@@ -150,7 +156,8 @@ Task skills use the tracker in two ways:
   run can execute and a stable key against duplicates:
 
   ```bash
-  AUTOMATION tracker-create --title "<module>: <summary>" --body-file issue.md --key <repo>/<module>/<version>/<slug>
+  AUTOMATION tracker-create --title "<module>: <summary>" --body-file issue.md --key <repo>/<module>/<version>/<slug> \
+    --origin <task> --label <kind> [--severity <severity>]
   ```
 
   Every issue starts in **New**; `created: false` means an open issue with that key exists
@@ -158,9 +165,33 @@ Task skills use the tracker in two ways:
   issues is allowed in every mode, `plan` included: the tracker is the team's own queue, not a
   public repository. List the issues under **Outcome** in the log. Without a `tracker` in the
   configuration, list the items with their ready-made arguments under **Follow-ups** instead.
+- **Labelling issues.** Every new issue is labelled, so the board can be filtered by version,
+  task, repository and kind of work. `tracker-create` sets the first group itself, read from
+  the task block. You name the rest:
+
+  | label | set by | value |
+  |---|---|---|
+  | `version:<version>` | helper, from `version=` (aliases resolved) | the version the change lands on, e.g. `version:18.0` |
+  | `task:<task>` | helper, from `skill:` | `module-improvement`, `commit-porting`, `module-migration`, `pr-review`, `code-review` |
+  | `repo:<repo>` | helper, from `repo=` | e.g. `repo:partner-contact` |
+  | `needs-triage` | helper | the issue has no task block, or the block names no version |
+  | `origin:<task>` | `--origin <task>` | the run that found the work: the task name of section 5, `security-review` or `orchestrator` |
+  | kind | `--label` | from the commit tag the fix would get: `bug` (`[FIX]`), `enhancement` (`[IMP]`, `[ADD]`), `documentation` (`[DOC]`), `tests` (only tests are missing), `refactor` (`[REF]`); a port or migration issue takes the kind of the change it carries, none when that is unclear |
+  | `severity:<level>` | `--severity <level>` | a finding's severity as the review gave it (`blocker`, `should`, `nit`; for security findings `critical`, `high`, `medium`) |
+  | `security` | `--security` | security findings (section 7) |
+
+  Use only these, plus labels the tracker repository already has that clearly fit the issue
+  (look with `gh label list --repo <tracker>`; for example a customer or component label the
+  team uses). Never invent other labels. The helper reuses an existing label whatever its
+  spelling and creates the missing ones with a fixed colour and description; its output lists
+  `labels` and `labels_created`. `tracker-set-task` moves the `version:`, `task:`, `repo:` and
+  `needs-triage` labels with the task block it edits, and leaves the other labels alone.
+  `tracker.labels: false` in the configuration turns the task-block labels off (the flags
+  still apply).
 - **Running from an issue.** When the orchestrator starts a task it passes
   `tracker_issue=<owner/repo#n>`. Read the issue first: it is the specification, and its
-  comments since the last run report are the human's instructions. The orchestrator reports
+  comments since the last run report are the human's instructions. A human approved it, so it
+  is in scope whatever it names (section 2a): never skip it, or part of it, for the scope. The orchestrator reports
   the result on the issue; the task skill itself does not move it.
 
 Security findings go to the tracker only when its repository is private or internal, as issues

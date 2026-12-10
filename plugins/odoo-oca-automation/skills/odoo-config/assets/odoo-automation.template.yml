@@ -48,6 +48,7 @@ tracker:
   status_field: Status
   lock_timeout_hours: 6          # a run (lock or AI Working issue) idle longer counts as interrupted
   security_label: security       # label of security-finding issues (private or internal trackers only)
+  labels: true                   # label new issues from their task block (version:, task:, repo:, needs-triage)
   stages:                        # option names on the board: rename the values, keep the keys
     new: New
     ai_queue: AI Queue
@@ -65,10 +66,11 @@ workspace:
   pr_template: ""                 # PR body template the skills fill in
   notes: ""                       # free text the skills read before running
 
-# General automations (reviews without a module, discovery and batch runs) only touch what is
-# listed here; anything else is skipped (non-interactive) or needs a one-off confirmation
-# (interactive). A module named explicitly in a task or tracker issue is never limited by the scope;
-# the settings of its entry (github, fork, ...) still apply. Remove the key `scope` entirely to allow everything;
+# Discovery jobs (runs that look for work themselves: batch migrations, porting discovery, any
+# run over "all modules") only touch what is listed here; anything else is skipped
+# (non-interactive) or needs a one-off confirmation (interactive). Work that is given is always
+# in scope: every tracker issue, a named PR, a named module; the settings of its entry (github,
+# fork, ...) still apply. Remove the key `scope` entirely to allow everything;
 # `scope: []` allows nothing.
 # Entry keys: repo (name used in log paths, required), github (defaults to <github_org>/<repo>),
 # source_github, fork, path (local checkout, relative to this file), migration_issue,
