@@ -36,6 +36,11 @@ example a dev volume with odoo/, enterprise/ and an addons superproject).
               discovery job found itself are checked one by one; work from a tracker issue, a
               named PR or an explicit --module is always in scope);
               --check exits 1 when the file has errors
+  public-check --github OWNER/REPO [--body-file F ...] [--text ..] [--commits RANGE [--checkout DIR]]
+              prints JSON: internal references in text meant for a PR, review, comment or commit
+              in OWNER/REPO (the tracker repository, project boards, repositories that are not
+              public, automation markers, paths under the log/security/work roots); exits 1
+              when OWNER/REPO is public (or its visibility unknown) and one was found
   scan-workspace [--root DIR] [--modules] [--no-gh]
               prints JSON: every git checkout of the workspace (submodules included) with its
               remotes, the repositories they fork, module count (names with --modules), and
@@ -54,10 +59,16 @@ with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] 
   tracker-claim   --issue N [--version V [--triage]]: AI Queue -> AI Working, undone when another
                   issue of the same version is already in AI Working (exit 3); at most one per
                   version; an issue of another version than the runner's is ignored (exit 3)
-  tracker-issue   --issue N: body, parsed task block, key, runs so far, human feedback since the last run, stage
+  tracker-issue   --issue N: body, parsed task block, key, runs so far, linked PRs, human feedback since
+                  the last run, stage
+  tracker-link    --issue N --pr URL|OWNER/REPO#N [--note ..]: link a PR made for the issue, from the
+                  issue side (one comment per PR); nothing is written into the PR
   tracker-create  --title T (--body .. | --body-file F) [--key K] [--stage new] [--label L ...]
-                  [--origin TASK] [--severity S] [--security] [--require-private]: one issue per
-                  key, labelled from its task block (version:<v>, task:<task>, repo:<repo>, or
+                  [--origin TASK] [--pr PR] [--severity S] [--security] [--require-private]: one
+                  issue per key; --pr links the existing PR the work was found in (body text and
+                  related_pr of the task block; required for review origins; an issue that
+                  exists already gets a comment with the PR once);
+                  labelled from its task block (version:<v>, task:<task>, repo:<repo>, or
                   needs-triage) plus origin:<task>, severity:<s> and every --label (existing labels
                   reused, missing ones created); --security labels it with tracker.security_label
                   and refuses a public tracker
@@ -982,6 +993,7 @@ def cmd_tracker_issue(args):
     data["key"] = key.group(1) if key else None
     data["last_run"] = comments[last_run] if last_run is not None else None
     data["runs"] = sum(1 for c in comments if RUN_MARK in (c.get("body") or ""))
+    data["prs"] = linked_prs(comments)
     data["feedback"] = [{"author": (c.get("author") or {}).get("login"), "created": c.get("createdAt"), "body": c.get("body"),
                          "url": c.get("url")} for c in since]
     if t["project"]:
@@ -1036,13 +1048,30 @@ def cmd_tracker_create(args):
             print(json.dumps({"created": False, "refused": f"tracker {t['github']} is {visibility}: not for this content"}, indent=2))
             sys.exit(4)
     body = read(args.body_file) if args.body_file else (args.body or "")
+    pr = pr_url(args.pr) if args.pr else None
+    if args.origin in REVIEW_ORIGINS and not pr:
+        sys.exit(f"an issue found by {args.origin} links the reviewed PR: pass --pr <url or OWNER/REPO#N>")
+    if pr:
+        body = link_pr_in_body(body, pr)
     if args.key:
         out = gh_run(["issue", "list", "--repo", t["github"], "--state", "open", "--limit", "1000",
                       "--json", "number,url,body"])
         for issue in json.loads(out):
             m = KEY_RE.search(issue.get("body") or "")
             if m and m.group(1) == args.key:
-                print(json.dumps({"created": False, "number": issue["number"], "url": issue["url"]}, indent=2))
+                result = {"created": False, "number": issue["number"], "url": issue["url"]}
+                if pr:
+                    # already tracked: link this PR too, once (a new occurrence of the same finding)
+                    comments = json.loads(gh_run(["issue", "view", str(issue["number"]), "--repo", t["github"],
+                                                  "--json", "comments"]))["comments"]
+                    known = (issue.get("body") or "") + "".join(c.get("body") or "" for c in comments)
+                    if pr not in known:
+                        gh_run(["issue", "comment", str(issue["number"]), "--repo", t["github"], "--body-file", "-"],
+                               f"Also found in pull request {pr}.")
+                        result["pr_linked"] = pr
+                    else:
+                        result["pr_already_linked"] = pr
+                print(json.dumps(result, indent=2))
                 return
         if f"odoo-automation:key={args.key}" not in body:
             body = body.rstrip() + f"\n\n<!-- odoo-automation:key={args.key} -->\n"
@@ -1059,6 +1088,8 @@ def cmd_tracker_create(args):
                  body).strip().splitlines()[-1]
     number = issue_number(url)
     result = {"created": True, "number": number, "url": url}
+    if pr:
+        result["pr"] = pr
     if labels:
         result["labels"] = labels
     if created_labels:
@@ -1124,6 +1155,57 @@ def cmd_tracker_comment(args):
     print(url)
 
 
+PR_MARK_RE = re.compile(r"<!-- odoo-automation:pr=(\S+) -->")
+PR_URL_RE = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)/?$")
+PR_REF_RE = re.compile(r"^([\w.-]+)/([\w.-]+)#(\d+)$")
+
+
+REVIEW_ORIGINS = ("pr-review", "code-review")
+
+
+def pr_url(value):
+    """A pull request as its full URL, from a URL or OWNER/REPO#N."""
+    m = PR_URL_RE.match(str(value).strip()) or PR_REF_RE.match(str(value).strip())
+    if not m:
+        sys.exit(f"not a pull request URL or OWNER/REPO#N: {value}")
+    return f"https://github.com/{m.group(1)}/{m.group(2)}/pull/{m.group(3)}"
+
+
+def link_pr_in_body(body, url):
+    """Make an issue body link the existing PR it was found in: `related_pr=` in the task block's
+    args (the follow-up run references it) and the URL in the text (GitHub shows the issue on the
+    PR's timeline to tracker readers only)."""
+    task = parse_task_block(body)
+    if task is not None and "related_pr" not in task_args(task):
+        owner, repo, _, number = url.split("/")[-4:]
+        task["args"] = (task.get("args", "") + f" related_pr={owner}/{repo}#{number}").strip()
+        start, end = body.find(TASK_START), body.find(TASK_END)
+        body = body[:start] + render_task_block(task) + body[end + len(TASK_END):]
+    if url not in body:
+        body = body.rstrip() + f"\n\nFound in pull request: {url}\n"
+    return body
+
+
+def linked_prs(comments):
+    return list(dict.fromkeys(m.group(1) for c in comments or [] for m in PR_MARK_RE.finditer(c.get("body") or "")))
+
+
+def cmd_tracker_link(args):
+    """Link a pull request with the tracker issue it was made for, from the issue side: one
+    comment per PR with its URL (GitHub then shows the cross-reference on the PR to everyone who
+    can read the tracker, and nobody else). Nothing is written into the PR."""
+    t = load_tracker(args)
+    n = issue_number(args.issue)
+    url = pr_url(args.pr)
+    comments = json.loads(gh_run(["issue", "view", str(n), "--repo", t["github"], "--json", "comments"]))["comments"]
+    if url in linked_prs(comments):
+        print(json.dumps({"linked": False, "already_linked": True, "issue": n, "pr": url}, indent=2))
+        return
+    body = f"<!-- odoo-automation:pr={url} -->\nPull request: {url}" + (f"\n\n{args.note}" if args.note else "")
+    comment = gh_run(["issue", "comment", str(n), "--repo", t["github"], "--body-file", "-"], body).strip()
+    print(json.dumps({"linked": True, "issue": n, "pr": url, "comment": comment}, indent=2))
+
+
 def cmd_tracker_sync(args):
     t = load_tracker(args)
     project = get_project(t)
@@ -1157,6 +1239,72 @@ def cmd_tracker_sync(args):
     if args.version is not None:
         result.update({"version": runner_version(t, args.version), "ignored_other_versions": ignored})
     print(json.dumps(result, indent=2))
+
+
+REPO_REF_RE = re.compile(r"(?:https?://)?github\.com/([\w.-]+)/([\w.-]+)|(?<![\w/.-])([\w.-]+)/([\w.-]+)#\d+")
+PROJECT_RE = re.compile(r"(?:https?://)?github\.com/(?:orgs|users)/[\w.-]+/projects/\d+\S*")
+
+
+def cmd_public_check(args):
+    """Find internal references in text meant for a public PR, review, comment or commit: the
+    tracker repository and project boards, other repositories that are not public (a company
+    fork's issue or PR), automation markers, and paths under the local log, security and work
+    roots. Exit 1 when `github` is public and something internal was found."""
+    texts = [(f, read(f)) for f in args.body_file or []]
+    if args.text:
+        texts.append(("--text", args.text))
+    if args.commits:
+        out = subprocess.run(["git", "-C", args.checkout or ".", "log", "--format=%H%n%B", args.commits],
+                             capture_output=True, text=True, encoding="utf-8")
+        if out.returncode:
+            sys.exit(f"git log {args.commits} failed: {out.stderr.strip()}")
+        texts.append((f"commits {args.commits}", out.stdout))
+    target = args.github.lower()
+    vis_out, err = gh_try(["api", f"repos/{args.github}", "--jq", ".visibility"])
+    visibility = vis_out.strip().lower() if vis_out else None
+    tracker = None
+    path = find_config(args.root, args.config)
+    if path:
+        try:
+            tracker = str(((parse_yaml(read(path)) or {}).get("tracker") or {}).get("github") or "").lower() or None
+        except ValueError:
+            pass
+    roots = [r.replace("\\", "/").strip("./") for r in (args.log_root, args.security_root, args.work_root)]
+    local_re = re.compile(r"(?<![\w/.-])(?:" + "|".join(re.escape(r) for r in roots if r) + r")/[\w./-]+")
+    seen, internal, cache = set(), [], {}
+
+    def add(source, ref, reason):
+        if (ref, reason) not in seen:
+            seen.add((ref, reason))
+            internal.append({"in": source, "ref": ref, "reason": reason})
+
+    for source, text in texts:
+        for m in REPO_REF_RE.finditer(text):
+            owner, repo = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+            repo = re.sub(r"\.git$", "", repo)
+            slug_ = f"{owner}/{repo}".lower()
+            if owner.lower() in ("orgs", "users") or slug_ == target:
+                continue
+            if slug_ == tracker:
+                add(source, m.group(0), "tracker repository (internal work queue)")
+                continue
+            if slug_ not in cache:
+                out, _ = gh_try(["api", f"repos/{owner}/{repo}", "--jq", ".visibility"])
+                cache[slug_] = out.strip().lower() if out else "not readable"
+            if cache[slug_] != "public":
+                add(source, m.group(0), f"repository is {cache[slug_]}")
+        for m in PROJECT_RE.finditer(text):
+            add(source, m.group(0), "project board (internal work queue)")
+        for m in local_re.finditer(text):
+            add(source, m.group(0), "local automation path (task log, security finding or work folder)")
+        if "odoo-automation:" in text:
+            add(source, "<!-- odoo-automation:... -->", "automation marker (task block or key)")
+    public = visibility == "public"
+    result = {"github": args.github, "visibility": visibility or f"unknown ({err})", "public": public,
+              "internal": internal, "ok": not (internal and visibility != "private" and visibility != "internal")}
+    print(json.dumps(result, indent=2))
+    if not result["ok"]:
+        sys.exit(1)
 
 
 def cmd_orchestrator_lock(args):
@@ -1606,6 +1754,8 @@ def main():
                    help="extra label: the kind of change (bug, enhancement, documentation, tests, refactor) or an "
                         "existing tracker label that fits; created when missing")
     p.add_argument("--origin", choices=ORIGINS, help="task run that found the work: adds origin:<task>")
+    p.add_argument("--pr", help="the existing PR the work was found in (URL or OWNER/REPO#N): linked in the body and as "
+                                "related_pr of the task block; required for --origin pr-review/code-review")
     p.add_argument("--severity", help="severity of the finding (blocker/should/nit, critical/high/medium/low): adds severity:<level>")
     p.add_argument("--security", action="store_true", help="a security finding: adds tracker.security_label and implies --require-private")
     p.add_argument("--require-private", action="store_true", help="refuse (exit 4) when the tracker repository is public")
@@ -1615,9 +1765,18 @@ def main():
     p.add_argument("--set", action="append", metavar="KEY=VALUE")
     p = tracker("tracker-comment", cmd_tracker_comment); p.add_argument("--issue", required=True)
     p.add_argument("--body"); p.add_argument("--body-file"); p.add_argument("--run", action="store_true")
+    p = tracker("tracker-link", cmd_tracker_link); p.add_argument("--issue", required=True)
+    p.add_argument("--pr", required=True, help="the pull request: URL or OWNER/REPO#N")
+    p.add_argument("--note", help="one line for the comment, e.g. 'draft PR, waiting for review'")
     p = tracker("tracker-sync", cmd_tracker_sync); p.add_argument("--dry-run", action="store_true")
     p.add_argument("--version", help="the runner's Odoo version: only its issues are synced, the others ignored")
     p.add_argument("--triage", action="store_true", help="with --version: also issues without a version")
+    p = sub.add_parser("public-check"); p.add_argument("--github", required=True, help="OWNER/REPO the text is posted to")
+    p.add_argument("--body-file", action="append", help="PR body, review JSON or comment file; repeatable")
+    p.add_argument("--text"); p.add_argument("--commits", help="git range whose commit messages are pushed, e.g. upstream/19.0..HEAD")
+    p.add_argument("--checkout", help="the checkout --commits is read from; default the current folder")
+    p.add_argument("--config"); p.add_argument("--root", default=".")
+    p.set_defaults(func=cmd_public_check)
     p = sub.add_parser("orchestrator-lock"); p.add_argument("action", choices=["acquire", "update", "release", "status"])
     p.add_argument("--issue"); p.add_argument("--timeout-hours", type=float, default=6)
     p.add_argument("--version", help="the runner's Odoo version: one lock per version")

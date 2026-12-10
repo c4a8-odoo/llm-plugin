@@ -64,15 +64,20 @@ script need, README fragments to touch, risks, PR title/body draft.
 6. `pre-commit run -a`, then one commit per logical change: `[FIX] <module>: <summary>` with a
    body giving the cause and `Fixes #<issue>` if there is one.
 7. Push to `fork`, PR in `github` (odoo-task-core 6.4) `[<version>][FIX] <module>: <summary>`; body: what/why, how to test,
-   `Closes #<issue>` (no maintainer mentions, odoo-task-core section 6). Draft in draft mode;
+   `Closes #<issue>` (`Related to #<issue>` when the PR solves only part of it; no maintainer
+   mentions, odoo-task-core section 6). Draft in draft mode;
    ready in full mode. Full mode may also
    comment on the issue with the PR link, one line.
    With `related_pr`, the body says where the issue was found, as a full PR URL:
    `Found while reviewing the migration to <target version> in <https://github.com/owner/repo/pull/n>;
-   once merged, the migration can pick this fix up with oca-port.` Do not comment on the related
-   PR itself. With `tracker_issue`, link it in the PR body as a full URL but never with a
-   closing keyword: a human closes the tracker issue by moving it to Done. The orchestrator
-   reports the PR on the tracker issue.
+   once merged, the migration can pick this fix up with oca-port.` Only when that PR is public
+   (or `github` is not): a related PR in a private or internal repository stays out of a public
+   PR. Do not comment on the related PR itself. With `tracker_issue`, never mention the tracker
+   issue in a public PR, its commits or comments, not even its number (odoo-task-core 6.4, "No
+   internal links in public PRs"); link it from the issue side right after the PR exists:
+   `AUTOMATION tracker-link --issue <tracker_issue> --pr <pr url>` (odoo-task-core 6.4, "Link
+   every PR with the issue it was made for"). A human closes the tracker issue by moving it to
+   Done. Run `public-check` on the body and the commits before pushing and opening the PR.
 8. If the fix also applies to other supported versions, say so in **Follow-ups** with ready
    `odoo-commit-porting` arguments; do not port in the same run.
 

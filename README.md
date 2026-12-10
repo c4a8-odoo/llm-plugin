@@ -136,7 +136,10 @@ New ──human──▶ AI Queue ──orchestrator──▶ AI Working ──r
   go to the runner started with `triage=true` (default: the `current` version).
   A runner ignores the issues of every other version: it never claims,
   comments on, moves or syncs them. Every issue it runs is in scope: the
-  configuration's `scope` is not checked for tracker issues.
+  configuration's `scope` is not checked for tracker issues. Every PR a run
+  opens is linked with its issue: `Closes`/`Part of` for public issues, and
+  for tracker issues from the issue side (`tracker-link`), so a public PR
+  never shows an internal link.
   `runs=all` keeps going until its version's queue is empty.
 - In **Human Review** the human answers or reviews the result (branch, draft PR,
   pending review, plan) and moves the issue back to **AI Queue** for the next

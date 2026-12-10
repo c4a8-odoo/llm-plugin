@@ -157,11 +157,21 @@ Task skills use the tracker in two ways:
 
   ```bash
   AUTOMATION tracker-create --title "<module>: <summary>" --body-file issue.md --key <repo>/<module>/<version>/<slug> \
-    --origin <task> --label <kind> [--severity <severity>]
+    --origin <task> --label <kind> [--severity <severity>] [--pr <pr url>]
   ```
 
+  **Review issues always link the existing PR.** An issue found while reviewing a PR (by
+  `odoo-pr-review`, `odoo-code-review`, or the security review of a PR) passes that PR with
+  `--pr`; so does an issue found in a run that works on an existing PR. The helper refuses a
+  `pr-review` or `code-review` origin without it. It writes the PR URL into the body ("Found
+  in pull request: <url>", unless the body names it already, as the template's **Origin** does)
+  and `related_pr=<owner/repo#n>` into the task block's `args`, so the follow-up run knows
+  where the work came from; the issue then also shows on the PR's timeline for tracker readers.
+  The link goes only this way: nothing about the issue is written into the PR (section 6.4).
+
   Every issue starts in **New**; `created: false` means an open issue with that key exists
-  already: comment on it (`tracker-comment`) with the new occurrence instead. Creating tracker
+  already: with `--pr`, the helper comments the new PR on it once (`pr_linked`); add any other
+  new occurrence with `tracker-comment`. Creating tracker
   issues is allowed in every mode, `plan` included: the tracker is the team's own queue, not a
   public repository. List the issues under **Outcome** in the log. Without a `tracker` in the
   configuration, list the items with their ready-made arguments under **Follow-ups** instead.
@@ -191,7 +201,9 @@ Task skills use the tracker in two ways:
 - **Running from an issue.** When the orchestrator starts a task it passes
   `tracker_issue=<owner/repo#n>`. Read the issue first: it is the specification, and its
   comments since the last run report are the human's instructions. A human approved it, so it
-  is in scope whatever it names (section 2a): never skip it, or part of it, for the scope. The orchestrator reports
+  is in scope whatever it names (section 2a): never skip it, or part of it, for the scope.
+  Its `prs` (from `tracker-issue`) are the PRs earlier runs opened for it: continue on them. A
+  PR this run opens is linked to the issue with `tracker-link` right away (section 6.4). The orchestrator reports
   the result on the issue; the task skill itself does not move it.
 
 Security findings go to the tracker only when its repository is private or internal, as issues
@@ -391,6 +403,35 @@ scripts that the skills must follow. Then:
   `github` (and in `migration_issue`, when given). When `source_github` or the parent of a fork
   differs from `github`, read it (existing PRs, migration issues, CI) but never comment, review
   or open anything there unless the caller passed it as `github`.
+- **No internal links in public PRs.** A PR, review, comment or commit message in a public
+  repository never links to or names anything internal, not even as plain text without a
+  link: tracker issues and their numbers (`acme/odoo-automation#17`), the project board, run
+  reports, issues or PRs of a private or internal repository (a company fork's migration issue
+  or PR), task logs, security finding files and other local paths, and the automation's
+  markers. Say what is needed in public words instead ("found while reviewing the 19.0
+  migration in <public PR URL>"), or leave it out; the link the other way round, from the
+  tracker issue to the public PR, is what the orchestrator's run report gives. Links to public
+  issues and PRs (in `github`, OCA or Odoo) are fine. Before every public write (pushing
+  commits, `gh pr create`, `gh pr edit`, a review, a comment) run
+  `AUTOMATION public-check --github <github> --body-file <file> [--commits <UPSTREAM>/<version>..HEAD --checkout <CHECKOUT>]`;
+  exit 1 lists what to remove: reword and check again, never post around it. When `github`
+  itself is private or internal, links to the tracker are allowed (the check passes).
+- **Link every PR with the issue it was made for**, right after creating it, in every mode
+  that creates one. Which way the link goes depends on where the issue lives:
+
+  | issue | link |
+  |---|---|
+  | `issue=` in `github` (the issue the change solves) | PR body: `Closes #<n>` when the PR completes it, `Related to #<n>` when it is one step |
+  | migration issue in `github`, or public elsewhere | PR body: `Part of #<n>` (`owner/repo#n` for another public repository) |
+  | migration issue in a private or internal repository, PR public | from the issue side: the "Working on <module>: <pr url>" comment (full mode, odoo-module-migration) |
+  | tracker issue (`tracker_issue`) | from the issue side, always: `AUTOMATION tracker-link --issue <n> --pr <pr url>`; when `github` is private or internal, also `Related to <tracker owner/repo#n>` in the PR body |
+
+  Never use a closing keyword for a tracker issue: a human closes it by moving it to Done.
+  `tracker-link` comments once per PR with its URL, which puts the cross-reference on the PR's
+  timeline only for people who can read the tracker, so a public PR shows nothing internal.
+  It is a tracker write, allowed in every mode; `tracker-issue` lists the linked PRs under
+  `prs`, and a later run continues on them instead of opening another PR. Record the link in
+  the log's **Actions**.
 - Read `references/github-recipes.md` for the exact `gh` commands that create draft PRs, pending
   reviews, submitted reviews and comments. Draft mode uses the pending/draft variants only.
 - **No `@` mentions in draft PRs.** Whenever you open a draft PR (draft mode, or full mode

@@ -95,7 +95,9 @@ Execute `references/migration-process.md`. Key judgement points:
   <pr url>") if the module was unclaimed. Never claim on an issue outside `github` and
   `migration_issue`. PR body from
   `references/migration-process.md`; a draft PR never contains `@` mentions (odoo-task-core
-  section 6).
+  section 6). Link the PR with its issues as odoo-task-core 6.4 says: `Part of` the migration
+  issue in the body (or, for a private migration issue and a public PR, only the claim
+  comment), and `tracker-link` when the run has a `tracker_issue`.
 
 Stop with `blocked` instead of guessing when: the module depends on core features removed in the
 target (no replacement), the data model must change beyond renames, or JS must be rewritten from

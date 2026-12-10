@@ -180,7 +180,8 @@ oldest first), `runs` (earlier runs) and `last_run`.
   skill follows `odoo-task-core` as usual: its own task log, mode rules and closing security
   review.
 - Continue the earlier work, do not redo it: when `last_run` names a branch, draft PR or
-  pending review, the next step builds on it (new commits on the same branch, the same PR).
+  pending review, or `prs` lists PRs linked to the issue, the next step builds on it (new
+  commits on the same branch, the same PR).
 
 ## 5. Report and hand back
 
@@ -190,7 +191,12 @@ next step, and the local log path. Security findings appear as counts plus links
 internal tracker has them, odoo-task-core section 7); never their details. A plan-mode result (a markdown plan) goes into the collapsed
 details of the report, so the human can review it on the issue.
 
+Every PR the run opened is linked with the issue (odoo-task-core 6.4); the task skill does it
+right after creating the PR. Check `tracker-issue`'s `prs` against the PRs in the result and
+link any that is missing, before the report:
+
 ```bash
+AUTOMATION tracker-link --issue <n> --pr <pr url>     # no-op when already linked
 AUTOMATION tracker-comment --issue <n> --run --body-file report.md
 AUTOMATION tracker-set-task --issue <n> --set skill=<next skill> --set "args=<next args>" --set status=proposed
 AUTOMATION tracker-move --issue <n> --stage human_review
@@ -205,7 +211,8 @@ at most, never `full`. When nothing is left to do, set `status=proposed` with
 Follow-up work the task found (for example source-version issues of a migration review, a port
 to another version) becomes new tracker issues in **New** (odoo-task-core section 2b), each
 linked from the report and labelled as that section says (`--origin` is the task that found
-the work, plus the kind label and, for a finding, `--severity`). They wait for a human like
+the work, plus the kind label and, for a finding, `--severity`). An issue found in a PR, the
+reviewed one or one the task opened, links that existing PR with `--pr`. They wait for a human like
 every other issue.
 
 Then release or keep going:

@@ -167,7 +167,7 @@ and keep the facts below):
 ```markdown
 Migration of `MOD` from SRC to TGT.
 
-Part of <migration issue: #n in the same repo, owner/repo#n otherwise; drop the line when there is none>
+Part of <migration issue: #n in the same repo, owner/repo#n otherwise; drop the line when there is none, or when the issue is in a private or internal repository and the PR is public>
 <when github is a fork and its parent has a [MIG] PR for MOD: "Upstream: <url>">
 
 **Changes beyond the mechanical migration**

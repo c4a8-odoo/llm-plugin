@@ -107,7 +107,9 @@ not); PR title and body.
 7. `pre-commit run -a`; commit its fixes as `[IMP] <module>: pre-commit auto fixes` if any. Run the
    module tests with the workspace's Odoo of the target version (odoo-task-core section 6.3).
    In a submodule checkout, record the `head` it was on before oca-port switched it.
-8. Push to `fork` (odoo-task-core 6.4); PR in `github`, titled with the **original tag and summary**, prefixed with the target:
+8. Push to `fork` (odoo-task-core 6.4); PR in `github`, linked with its issues as 6.4 says
+   (`tracker-link` when the run has a `tracker_issue`; `Closes #<n>` for an issue in `github`
+   the port completes), titled with the **original tag and summary**, prefixed with the target:
    `[19.0][FIX] partner_firstname: keep lastname on company conversion`. Body:
 
    ```markdown

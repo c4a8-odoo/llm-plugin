@@ -71,15 +71,18 @@ or opens issues anywhere but in that private tracker.
    ```
 
    ```bash
-   AUTOMATION tracker-create --security --origin security-review --severity <severity> --title "[security][<severity>] <module>: <title>" --body-file issue.md --key security/<repo>/<module>/<version>/<slug of the title>
+   AUTOMATION tracker-create --security --origin security-review --severity <severity> [--pr <pr url>] --title "[security][<severity>] <module>: <title>" --body-file issue.md --key security/<repo>/<module>/<version>/<slug of the title>
    ```
 
    The issue is labelled `security`, `severity:<severity>`, `origin:security-review` and, from
    the task block, `version:<version>`, `task:module-improvement` and `repo:<repo>`
-   (odoo-task-core section 2b, "Labelling issues"). `--security` adds the label and refuses (exit 4, nothing created) when the tracker is public:
-   then the finding stays local only, and the report says so. `created: false` means the
-   finding is already tracked: comment on that issue only when something changed (new PR where
-   it shows up, fixed by this PR). Add the issue URL to the report next to the finding. A
+   (odoo-task-core section 2b, "Labelling issues"). When the task has a PR (the reviewed PR, or
+   the PR the task opened), always pass it as `--pr`: the issue links the existing PR in its
+   text and as `related_pr` of the task block. `--security` adds the label and refuses (exit 4,
+   nothing created) when the tracker is public: then the finding stays local only, and the
+   report says so. `created: false` means the finding is already tracked: with `--pr` the helper
+   has commented the new PR on it once (`pr_linked`); comment otherwise only when something
+   changed (fixed by this PR). Add the issue URL to the report next to the finding. A
    finding below `security_min_severity` gets no issue. The fix PR the human may later queue is
    an ordinary public PR: its body and commits use the safe public wording of "What to say to
    the maintainers", never the issue's details.
@@ -91,7 +94,8 @@ or opens issues anywhere but in that private tracker.
 
 The parent task (code review, PR body) may mention a finding publicly only in a form that helps
 fixing without handing out a recipe: "missing record rule on `project.timeline.config`, any
-internal user can read all rows" is fine; a request URL that dumps data is not. Critical findings
+internal user can read all rows" is fine; a request URL that dumps data is not. Never link or
+name the security tracker issue, the finding file or the report in public text. Critical findings
 in released code are reported privately to the OCA security contact
 (security@odoo-community.org) by a human; write that recommendation in the report, do not send it.
 

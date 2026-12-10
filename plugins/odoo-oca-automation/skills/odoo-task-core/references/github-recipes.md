@@ -54,6 +54,8 @@ git -C WORK/REPO checkout -b 19.0-mig-MODULE origin/19.0
 gh repo fork OWNER/REPO --clone=false                       # once; no-op if the fork exists
 git -C CHECKOUT remote add fork https://github.com/FORK_OWNER/FORK_REPO.git   # FORK_REMOTE=fork
 # ... work, pre-commit, commit ...
+# no internal links in what becomes public (odoo-task-core 6.4); exit 1: reword the commits first
+AUTOMATION public-check --github OWNER/REPO --commits UPSTREAM/19.0..HEAD --checkout CHECKOUT
 git -C CHECKOUT push -u FORK_REMOTE 19.0-mig-MODULE
 ```
 
@@ -67,13 +69,20 @@ Never push to a version branch of `UPSTREAM` or `SOURCE` and never force-push a 
 
 ## Pull requests
 
+Every body, comment and review payload below goes through `public-check` first (odoo-task-core
+6.4, "No internal links in public PRs"): no tracker issue, project board, private repository,
+task log or local path in it, not even as plain text.
+
 ```bash
+AUTOMATION public-check --github OWNER/REPO --body-file pr-body.md   # also for comment.md and review.json
 # draft mode
 gh pr create --repo OWNER/REPO --base 19.0 --head HEAD_REF \
   --title "[19.0][MIG] MODULE: Migration to 19.0" --body-file pr-body.md --draft
 #   the body of a draft PR names people as plain text only ("To notify when ready: login1, login2"),
 #   never "@login1": GitHub sends notifications for mentions in drafts too
 # full mode: same without --draft (body may @mention directly), or promote an existing draft
+#   then link the PR with the tracker issue it was made for (any mode; odoo-task-core 6.4)
+AUTOMATION tracker-link --issue TRACKER_N --pr https://github.com/OWNER/REPO/pull/N
 gh pr ready N --repo OWNER/REPO
 #   after promoting a draft, ping the people from its "To notify when ready" line in one comment
 gh pr comment N --repo OWNER/REPO --body "Ready for review. @login1 @login2"

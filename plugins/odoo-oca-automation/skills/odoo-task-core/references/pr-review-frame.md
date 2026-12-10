@@ -60,7 +60,9 @@ tracked as tracker issues <#a, #b, ...>, not part of this review.`
 **Part 2: Suggested review response.** The summary text to post as the review body, three to
 six lines, quoted verbatim so it can be copied: verdict, blockers in one line each, bump size
 for the merger. Everything with a file and line goes into the inline comments, not
-into this summary.
+into this summary. Part 1 is internal (plan, log, message to the user) and may name tracker
+issues; part 2 and the inline comments are public and never do (odoo-task-core 6.4, "No
+internal links in public PRs").
 
 Every line must carry information the author needs to act on. The body opens with the verdict,
 not with a greeting or thanks ("Thanks for picking up the 20.0 migration", "Nice work"). It
@@ -207,17 +209,19 @@ So in a `[MIG]` review every finding is sorted before it is written down.
 
    ```bash
    AUTOMATION tracker-create --title "[<source_version>] <module>: <summary>" --body-file issue.md --key <repo>/<module>/<source_version>/<slug> \
-     --origin <pr-review|code-review> --label <bug|enhancement|documentation|tests|refactor> --severity <blocker|should|nit>
+     --origin <pr-review|code-review> --pr <github>#<pr> --label <bug|enhancement|documentation|tests|refactor> --severity <blocker|should|nit>
    ```
 
-   The task block gives the issue `version:<source_version>`, `task:module-improvement` and
+   `--pr` is the reviewed PR and is required: every review issue links the existing PR
+   (odoo-task-core section 2b), in its text and as `related_pr` of the task block. The task
+   block gives the issue `version:<source_version>`, `task:module-improvement` and
    `repo:<repo>`; `--origin` is the review that found it, the kind label follows the commit tag
    of the fix and `--severity` the severity it would have had in the review (odoo-task-core
    section 2b, "Labelling issues").
 
    For a bug fix the migrator included, the issue says so and points to the PR commit that
-   carries the fix. `created: false` means the issue is already tracked: add the new migration
-   PR to it with `tracker-comment` instead of a duplicate. In the review's task log, list the
+   carries the fix. `created: false` means the issue is already tracked: the helper has then
+   commented the new migration PR on it (`pr_linked`), no duplicate is created. In the review's task log, list the
    issues under **Outcome** and the count in the TL;DR (9.3). Without a tracker in the
    configuration, list each finding with its task block arguments under **Follow-ups**.
 
