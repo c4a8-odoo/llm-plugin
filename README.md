@@ -63,7 +63,11 @@ that produced a PR is followed by a full self-review of that PR: PR, code and
 test review, always in `plan` mode (nothing posted on GitHub), whose verdict and
 fix list go into the run report on the issue. Blockers it finds are fixed by the
 same implementation skill on the same PR and reviewed again, at most two rounds;
-what remains goes to the human.
+what remains goes to the human. When an implementation run pushes to a PR that
+has our own pending (draft) review, it treats the review's comments as work. It
+first saves them in the task log. After the push, it deletes each comment the new
+head resolves, and the whole pending review once nothing is left. Comments it
+could not resolve stay, with the reason in the run report.
 
 In a `[MIG]` review, only findings that concern the new version go into the
 review. Issues the module already has on the source version become tracker
@@ -130,10 +134,9 @@ Work that waits for a human or for the AI lives as issues in a tracker repositor
 
 ```
 New ──human──▶ AI Queue ──orchestrator──▶ AI Working ──run ends──▶ Human Review ──human──▶ Waiting
- ▲               ▲  ▲                                                │                      │
- │               │  └─────────── human: feedback, next step ─────────┘                      │
- │               └──────────────── orchestrator: a person responded on a linked PR ─────────┘
- issues from people and task skills
+ ▲                  ▲                                                │  ▲                   │
+ │                  └─────────── human: feedback, next step ─────────┘  └── orchestrator: ──┘
+ issues from people and task skills                                  a person responded on a linked PR
 
 Human Review ──human: no more work──▶ Done
 ```
@@ -163,8 +166,9 @@ Human Review ──human: no more work──▶ Done
 - In **Waiting** the runner of the issue's version watches its linked PRs
   (`tracker-watch`): when a person (not a bot, not the automation's account)
   comments or reviews, it notes the feedback as links on the issue and moves it
-  to **AI Queue**, so the next run addresses it; when no linked PR is open any
-  more, it goes back to **Human Review**.
+  back to **Human Review**; the human queues the next step, and that run gets
+  the feedback links. When no linked PR is open any more, it goes back to
+  **Human Review** as well.
 - An issue related to an existing PR (a review issue, a task block with
   `pr=` or `related_pr=`, a PR linked by a run) is labelled `todo:link_pr`:
   a human links the PR in the issue's Development section and removes the

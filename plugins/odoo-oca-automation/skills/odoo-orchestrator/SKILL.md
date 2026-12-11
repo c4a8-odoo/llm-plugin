@@ -1,6 +1,6 @@
 ---
 name: odoo-orchestrator
-description: Work the Odoo/OCA automation queue on the tracker project configured in .odoo-automation.yml as a runner for one Odoo version - one issue per version at a time, issues of every other version ignored - take the topmost issue of the runner's version from the "AI Queue" stage, run the task skill its task block names (pr-review, code-review, test-review, module-migration, commit-porting, module-improvement; a pr-review whose structure has no blocker continues into the code review, and every code review into the test review, in the same run; every implementation that produced a PR is followed by a full plan-mode self-review of that PR - pr, code and test review - before the hand-over, with up to two fix rounds on its blockers) with the human feedback given since the last run and without any scope check (every tracker issue is in scope), report the result on the issue and move it to "Human Review"; watches the issues a human parked in "Waiting" and moves them to "AI Queue" when a person (not a bot) gives feedback on their linked PRs; also triages free-text issues into a task block and keeps the board and issue states of its version in sync, leaving issues a human parked in "Backlog" or "Out of Scope" untouched. Use when the user asks to process, run or work the queue, start the next AI task, run the orchestrator, check what the AI should do next, or when a scheduled automation drives the tracker.
+description: Work the Odoo/OCA automation queue on the tracker project configured in .odoo-automation.yml as a runner for one Odoo version - one issue per version at a time, issues of every other version ignored - take the topmost issue of the runner's version from the "AI Queue" stage, run the task skill its task block names (pr-review, code-review, test-review, module-migration, commit-porting, module-improvement; a pr-review whose structure has no blocker continues into the code review, and every code review into the test review, in the same run; every implementation that produced a PR is followed by a full plan-mode self-review of that PR - pr, code and test review - before the hand-over, with up to two fix rounds on its blockers) with the human feedback given since the last run and without any scope check (every tracker issue is in scope), report the result on the issue and move it to "Human Review"; watches the issues a human parked in "Waiting" and moves them back to "Human Review" when a person (not a bot) gives feedback on their linked PRs; also triages free-text issues into a task block and keeps the board and issue states of its version in sync, leaving issues a human parked in "Backlog" or "Out of Scope" untouched. Use when the user asks to process, run or work the queue, start the next AI task, run the orchestrator, check what the AI should do next, or when a scheduled automation drives the tracker.
 ---
 
 # Odoo automation orchestrator
@@ -29,11 +29,13 @@ its linked PRs:
 ```
    Human Review ──── human: wait for feedback on the PR ────▶ Waiting
         ▲                                                       │
-        │ orchestrator: no linked PR open any more              │ orchestrator: a person (not a bot)
-        └───────────────────────────────────────────────────────┤ responded on a linked PR
-                                                                ▼
-                                                             AI Queue
+        │ orchestrator: a person (not a bot) responded          │
+        │ on a linked PR, or no linked PR is open any more      │
+        └───────────────────────────────────────────────────────┘
 ```
+
+The human then reads the feedback, adjusts the task block if needed and queues the next step
+like after any other run.
 
 | stage | who moves it out | meaning |
 |---|---|---|
@@ -41,7 +43,7 @@ its linked PRs:
 | AI Queue | orchestrator | approved; the topmost item of each Odoo version runs next on that version's runner (drag to reorder) |
 | AI Working | orchestrator | runs in progress; never more than one item per Odoo version |
 | Human Review | human | the AI finished a step, asks questions, or failed; the human answers in a comment and moves it back to AI Queue, to Waiting, or to Done |
-| Waiting | orchestrator (or human) | approved to continue once the linked PRs get feedback from a person; the task block holds the step that addresses it |
+| Waiting | orchestrator (or human) | waits for feedback from a person on the linked PRs; the orchestrator moves it back to Human Review once it arrives, for the human to queue the step that addresses it |
 | Done | - | closed; nothing left to do |
 | Backlog (optional) | human | postponed; a human picks it up later and moves it to New or AI Queue. Not one of the managed stages: the orchestrator never moves an issue into or out of it |
 | Out of Scope (optional) | human | kept open but not for the AI (handled elsewhere, or not to be done by this automation). Not one of the managed stages: the orchestrator never moves an issue into or out of it |
@@ -54,12 +56,12 @@ all** is put into New by `tracker-sync`. (A parked issue that gets closed still 
 
 Rules that hold in every run:
 
-- **The AI never moves an issue to Done or out of Human Review**, never approves its own
-  proposal, and never starts work on an issue that is not in AI Queue. The one move into AI
-  Queue it makes is out of **Waiting**: a human parked the issue there, which approves its task
-  block for the moment a person responds on a linked PR. The AI never moves anything into
-  Waiting, and never moves an issue into or out of **Backlog**, **Out of Scope** or another
-  Status outside the six stages, not even to New.
+- **The AI never moves an issue to Done, into AI Queue or out of Human Review**, never approves
+  its own proposal, and never starts work on an issue that is not in AI Queue. Out of
+  **Waiting** it moves an issue only back to Human Review, so feedback on a linked PR always
+  reaches a human before the AI acts on it. The AI never moves anything into Waiting, and never
+  moves an issue into or out of **Backlog**, **Out of Scope** or another Status outside the six
+  stages, not even to New.
 - **One run per Odoo version.** Every orchestrator run is a *runner* for one Odoo version (its
   `version` argument: the version its workspace and Odoo are set up for). It picks only issues
   of that version and starts a run only when AI Working holds no other issue of that version;
@@ -145,9 +147,10 @@ since the last run report or the last check: conversation comments, submitted re
 review comments. Bots do not count (GitHub apps, `[bot]` accounts, the usual OCA bots, and
 `tracker.bots`), and neither does the account the automation runs as.
 
-- `ai_queue`: a person responded. The helper comments the feedback on the issue as links
-  (author, kind, time; never the text) and moves the issue to **AI Queue**, where step 3
-  picks it like any other, in board order.
+- `feedback`: a person responded. The helper comments the feedback on the issue as links
+  (author, kind, time; never the text) and moves the issue to **Human Review**. The human
+  reads it, adjusts the task block if needed and moves the issue to AI Queue; the run that
+  then picks it gets these links as `pr_feedback` (step 4).
 - `human_review`: no linked PR is open any more (merged, closed or unreadable), or none is
   linked at all: the human decides what is next (usually Done).
 - `wait`: nothing new; the issue stays.
@@ -302,7 +305,9 @@ runs) and `last_run`.
      instructions for this run are the blocker lines of the fix list (severity, `file:line`,
      what to change), quoted, plus the block's feedback as before; `should` and `nit` findings
      are not part of it, they stay for the human. The skill adds its commits per its own commit
-     rules (a fix to a `[MIG]` belongs in the migration commit, odoo-module-migration), pushes,
+     rules (new commits on top, never a rewrite or force-push; a fix to a `[MIG]` is reported
+     as a squash candidate into the migration commit, odoo-module-migration), pushes, deletes
+     the comments of our own pending review that the push resolved (odoo-task-core 6.5),
      writes its own task log and runs its own security review. Then review the new head again
      with steps 1 to 3.
      Repeat at most **2 fix rounds** (so at most three reviews), and stop earlier when:
@@ -321,7 +326,11 @@ runs) and `last_run`.
   implementation run.
 - Continue the earlier work, do not redo it: when `last_run` names a branch, draft PR or
   pending review, or `prs` lists PRs linked to the issue, the next step builds on it (new
-  commits on the same branch, the same PR).
+  commits on the same branch, the same PR). An implementation skill that pushes to such a PR
+  reads our own pending review on it as work for the run. After the push it deletes each
+  comment that is resolved, and the whole review once nothing is left (odoo-task-core 6.5).
+  `tracker-watch` does not see a pending review, because it is not submitted. A person who
+  leaves notes there moves the issue to AI Queue by hand.
 
 ## 5. Report and hand back
 
@@ -346,7 +355,11 @@ three plan files in the collapsed details. The verdict of the self-review is "ne
 when any of the three found a blocker. With fix rounds, the section shows the **last** review's
 TL;DR, preceded by one line per round: `Round <n>: <k> blockers fixed in <commit SHAs>` (or
 why the loop stopped: cap reached, no progress, fix run blocked, needs a decision). The task
-logs and plan files of every round go into the collapsed details.
+logs and plan files of every round go into the collapsed details. When the run pushed to a PR
+with our own pending review, the result carries one line, taken from the task logs' **Outcome**:
+`Pending review: <k> comments resolved and deleted, <m> left` (and `review deleted` when
+nothing was left). Each comment left is listed with its `path:line` and the reason. These are
+for the human to answer or drop.
 
 Every PR the run opened is linked with the issue (odoo-task-core 6.4); the task skill does it
 right after creating the PR. Check `tracker-issue`'s `prs` against the PRs in the result and
@@ -375,8 +388,8 @@ at most, never `full`. When nothing is left to do, set `status=proposed` with
 When the next step depends on feedback from the PR's reviewers (a PR a human will publish or
 has published, a submitted review waiting for the author), propose the step that addresses
 that feedback and say in the report: "publish the PR if needed, then move this issue to
-Waiting: it returns to AI Queue when a person responds on <PR links>". The move is the
-human's; the run itself always ends in Human Review.
+Waiting: it returns to Human Review when a person responds on <PR links>; then queue the
+proposed step". The move is the human's; the run itself always ends in Human Review.
 
 Follow-up work the task found (for example source-version issues of a migration review, a port
 to another version) becomes new tracker issues in **New** (odoo-task-core section 2b), each

@@ -65,8 +65,8 @@ with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] 
                   issue side (one comment per PR) and label it todo:link_pr; nothing is written
                   into the PR
   tracker-watch   [--version V [--triage]] [--dry-run]: Waiting issues: feedback of a person (not a
-                  bot, not this account) on a linked PR since the last run or check -> AI Queue
-                  (a comment lists it as links); no open linked PR -> Human Review
+                  bot, not this account) on a linked PR since the last run or check -> Human
+                  Review (a comment lists it as links); no open linked PR -> Human Review
   tracker-create  --title T (--body .. | --body-file F) [--key K] [--stage new] [--label L ...]
                   [--origin TASK] [--pr PR] [--severity S] [--security] [--require-private]: one
                   issue per key; --pr links the existing PR the work was found in (body text and
@@ -604,7 +604,7 @@ STAGE_STYLE = {
     "ai_queue": ("BLUE", "Approved by a human; the orchestrator starts the topmost item next"),
     "ai_working": ("YELLOW", "An AI run is processing it; at most one item at a time"),
     "human_review": ("ORANGE", "AI finished a step or has questions; a human reviews and decides"),
-    "waiting": ("PURPLE", "Waits for feedback on its linked PRs; moved to AI Queue when a person (not a bot) responds"),
+    "waiting": ("PURPLE", "Waits for feedback on its linked PRs; moved to Human Review when a person (not a bot) responds"),
     "done": ("GREEN", "No further action; the issue is closed"),
 }
 TRACKER_KEYS = {"github", "project_owner", "project", "status_field", "stages", "lock_timeout_hours", "security_label",
@@ -1300,8 +1300,9 @@ def pr_feedback(url, since, bots, me):
 def cmd_tracker_watch(args):
     """For a runner: check its issues in Waiting. An issue whose linked PRs (tracker-link, and the
     `pr=` of its task block) got feedback from a person since the last run report or check moves
-    to AI Queue, with a comment that lists the feedback as links; one whose PRs are all merged or
-    closed, or that has none, moves to Human Review. Others stay."""
+    to Human Review, with a comment that lists the feedback as links, so a human decides the next
+    step; one whose PRs are all merged or closed, or that has none, moves to Human Review too.
+    Others stay."""
     t = load_tracker(args)
     project = get_project(t)
     me = (gh_try(["api", "user", "--jq", ".login"])[0] or "").strip().lower() or None
@@ -1322,8 +1323,9 @@ def cmd_tracker_watch(args):
         entry = {"number": item["number"], "title": item["title"], "since": since, "prs": states, "feedback": feedback}
         if feedback:
             lines = [f"- {f['kind']} by {f['author']} on {f['pr']} at {f['at']}: {f['url']}" for f in feedback]
-            note = "New feedback on the linked pull requests: moved to AI Queue.\n\n" + "\n".join(lines)
-            entry["action"], stage = "ai_queue", "ai_queue"
+            note = ("New feedback on the linked pull requests: moved to Human Review. Read it, adjust the "
+                    "task block if needed and move the issue to AI Queue for the next step.\n\n") + "\n".join(lines)
+            entry["action"], stage = "feedback", "human_review"
         elif not prs:
             note, entry["action"], stage = "Waiting, but no pull request is linked: back to Human Review.", "human_review", "human_review"
         elif all(s in ("merged", "closed", "unreadable") for s in states.values()):

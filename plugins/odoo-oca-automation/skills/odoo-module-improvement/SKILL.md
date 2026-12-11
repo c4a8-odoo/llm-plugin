@@ -80,6 +80,10 @@ script need, README fragments to touch, risks, PR title/body draft.
    Done. Run `public-check` on the body and the commits before pushing and opening the PR.
 8. If the fix also applies to other supported versions, say so in **Follow-ups** with ready
    `odoo-commit-porting` arguments; do not port in the same run.
+9. **Continuing an existing PR** (new commits on its branch, no new PR): read our own pending
+   review on it before step 2 and address its comments with the rest of the work. Right after
+   the push, delete each comment the pushed head resolves. When every comment is resolved,
+   delete the whole review (odoo-task-core 6.5). Plan mode lists them instead.
 
 Stop with `blocked` when: the fix requires changing Odoo core behaviour, a dependency outside
 the repo, or a design decision the issue does not settle (two valid behaviours). Deliver the

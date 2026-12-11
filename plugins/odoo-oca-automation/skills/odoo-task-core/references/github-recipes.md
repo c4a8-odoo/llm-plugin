@@ -123,6 +123,36 @@ GitHub allows one pending review per user per PR. If `gh api .../reviews` shows 
 of your own user from an earlier run, either submit it (full) or delete and recreate it (draft):
 `gh api --method DELETE repos/OWNER/REPO/pulls/N/reviews/REVIEW_ID`.
 
+## Our own pending review (implementation runs on an existing PR)
+
+odoo-task-core 6.5. A pending review is visible only to its author, so what these commands
+return is always ours. Read and save it before any change; delete only after the push.
+
+```bash
+ME=$(gh api user --jq .login)
+# the pending review of ours, if any (at most one per user per PR)
+gh api repos/OWNER/REPO/pulls/N/reviews \
+  --jq ".[] | select(.state==\"PENDING\" and .user.login==\"$ME\") | {id, node_id, body}"
+# its comments: id, path, line (null when outdated), original_line, body, diff_hunk
+gh api repos/OWNER/REPO/pulls/N/reviews/REVIEW_ID/comments > "$LOG/<stamp>_pending-review.json"
+#   save the review itself next to it (or in the same file) so the body is kept too
+
+# after the push: delete one resolved comment
+gh api --method DELETE repos/OWNER/REPO/pulls/comments/COMMENT_ID
+#   if the REST call refuses a pending comment, use its node_id:
+gh api graphql -f query='mutation($id:ID!){deletePullRequestReviewComment(input:{id:$id}){clientMutationId}}' -f id=COMMENT_NODE_ID
+
+# every comment resolved and nothing open in the body: delete the whole pending review
+gh api --method DELETE repos/OWNER/REPO/pulls/N/reviews/REVIEW_ID
+
+# comments remain and the body is an automation summary: rewrite it to the remaining findings
+gh api --method PUT repos/OWNER/REPO/pulls/N/reviews/REVIEW_ID -f body="Needs changes. ..."
+```
+
+Never call `.../reviews/REVIEW_ID/events` (submit) from an implementation run. Delete only
+comments listed under the pending review (their `pull_request_review_id` is `REVIEW_ID`) and
+only a review whose state is `PENDING`.
+
 ## Writing good review comments
 
 - One finding per comment, anchored to the line that should change.

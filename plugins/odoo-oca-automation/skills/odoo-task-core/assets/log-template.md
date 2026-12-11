@@ -24,6 +24,8 @@ Numbered, one line each, with URLs for anything external (push, PR, comment, rev
 ## Outcome
 
 What exists now: branch, PR, review, plan file. For plan mode: path of the plan file.
+Implementation run on an existing PR: `pending review: <k> resolved and deleted, <m> left`
+(or `pending review: none`), odoo-task-core 6.5.
 
 ## Security review
 

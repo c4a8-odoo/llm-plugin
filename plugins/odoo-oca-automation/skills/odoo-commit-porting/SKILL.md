@@ -126,7 +126,12 @@ not); PR title and body.
    (odoo-task-core section 6). In full mode also comment on the source PR, only when it lives in `github`:
    "Forward-ported to <target> in #<n>" (one line, no more).
 
-9. Several PRs to port for the same module: one port PR per source PR unless they are
+9. **Continuing an existing port PR** (a fix round or review feedback): read our own pending
+   review on it first and address its comments in follow-up commits only, never by editing
+   the ported commits (step 5). Right after the push, delete each comment the pushed head
+   resolves. When every comment is resolved, delete the whole review (odoo-task-core 6.5).
+   Plan mode lists them instead.
+10. Several PRs to port for the same module: one port PR per source PR unless they are
    interdependent; interdependent ones are ported in one oca-port run onto one branch (answer `y`
    for each) and listed in the body.
 

@@ -99,6 +99,12 @@ Execute `references/migration-process.md`. Key judgement points:
   issue in the body (or, for a private migration issue and a public PR, only the claim
   comment), and `tracker-link` when the run has a `tracker_issue`.
 
+- **Continuing an existing PR** (a fix round or review feedback on the migration PR): read
+  our own pending review on it first and address its comments by the commit rules above: a
+  new commit on top, reported as a squash candidate into the `[MIG]` commit, never a rewrite
+  or force-push. Right after the push, delete each comment the pushed head resolves. When every comment is resolved, delete the whole review (odoo-task-core 6.5).
+  Plan mode lists them instead.
+
 Stop with `blocked` instead of guessing when: the module depends on core features removed in the
 target (no replacement), the data model must change beyond renames, or JS must be rewritten from
 legacy widgets to OWL with no equivalent component. Deliver what is safe (history + pre-commit

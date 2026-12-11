@@ -147,7 +147,8 @@ Stages of the project's Status field: **New**, **AI Queue**, **AI Working**, **H
 skill runs the AI Queue: one runner per Odoo version, each picking only issues whose task block
 targets its version (`version=`, aliases resolved), with at most one issue per version in AI
 Working. **Waiting** holds issues whose next step depends on feedback on their linked PRs; the
-runner moves them to AI Queue as soon as a person (not a bot) responds on one of those PRs. Its
+runner moves them back to Human Review as soon as a person (not a bot) responds on one of
+those PRs, and a human queues the step that addresses it. Its
 skill describes the full flow.
 
 Task skills use the tracker in two ways:
@@ -453,6 +454,51 @@ scripts that the skills must follow. Then:
   directly in the body as usual. Never list or mention the manifest maintainers in either case:
   the OCA bot notifies them automatically.
 - Before acting on a PR, read existing comments and reviews so you do not repeat them.
+
+### 6.5 Our own pending review on a PR we push to
+
+Applies to the implementation skills (`odoo-module-improvement`, `odoo-module-migration`,
+`odoo-commit-porting`) whenever a run continues an existing PR: `prs` of the tracker issue,
+`last_run`, a fix round of the orchestrator, or a caller that names the PR. A PENDING review
+on that PR is always our own: GitHub shows a pending review only to its author, the
+authenticated `gh` user. It holds notes for the next push, left by a draft-mode review run or
+by a person using the same account in the GitHub UI. Recipes: `references/github-recipes.md`,
+"Our own pending review".
+
+1. **Read it first, in every mode.** List the reviews; for a review whose state is `PENDING`
+   and whose author is `gh api user`, read its body and comments. Save the review and its
+   comments as `<stamp>_pending-review.json` in the log folder before changing anything: once
+   a comment is deleted, that file is its only record.
+2. **Treat each comment as work for this run.** Treat each comment like reviewer feedback
+   (section 2b, "Running from an issue"): address it within the task's arguments, by the
+   skill's own commit rules. A comment that asks for more than the task allows becomes a
+   question in the log and stays. A comment the skill disagrees with also stays, with the
+   reason in the log. Never drop a comment just because it was not done. In a fix round
+   (odoo-orchestrator section 4), the run's instructions are the blocker lines. A pending
+   comment outside those lines is left for the human, unless the round's commits resolve it
+   anyway.
+3. **Delete what is resolved, only after the push.** A comment is resolved when the head on
+   the remote does what it asks: a commit of this run, or an earlier commit already did it.
+   Check against the pushed head, not the file and line the comment was anchored to; the
+   lines may have moved. In `draft` and `full` mode, right after the push:
+   - delete each resolved comment;
+   - when no comment is left and the body asks for nothing that is still open, delete the
+     whole pending review;
+   - when comments remain and the body is an automation review summary (it equals the `body`
+     of a `<stamp>_<task>-review.json` in the PR's log folder, frame 9.4), update the body to
+     list only the remaining findings;
+   - leave a body written by a person as it is.
+   Deleting or editing our own pending review is not public, so `public-check` does not apply.
+   `plan` mode deletes nothing: the plan lists which comments it would resolve and which it
+   would leave, with the reason.
+4. **Never** submit the pending review, delete anything of a submitted review (ours or anyone
+   else's), or delete a comment whose fix is not pushed yet. Comments of submitted reviews are
+   resolved the usual way: the reviewer resolves the conversation. Full mode may reply
+   "Done in <sha>" to a submitted comment of a person.
+5. **Log it.** **Actions** lists each deleted comment (`path:line`, its first line) with the
+   commit that resolved it. It also lists each comment left, with the reason, and whether the
+   whole review was deleted. The **Outcome** says
+   `pending review: <k> resolved and deleted, <m> left` (or `pending review: none`).
 
 ## 7. Closing security review
 

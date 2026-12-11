@@ -5,6 +5,9 @@
 
 **Result**
 - {{Branch `19.0-fix-...` on owner/repo, draft PR <url>, pending review on <url>, plan: see below, ...}}
+- {{Pushed to a PR with our own pending review: "Pending review: 3 comments resolved and
+  deleted, 1 left (`models/x.py:42`: needs a decision on ...)", or "... review deleted" when
+  nothing was left; drop the line otherwise.}}
 
 **Self-review** {{implementation runs that produced a PR only; drop the section otherwise}}
 {{One line per fix round, when there were any: "Round 1: 2 blockers fixed in abc1234, def5678";
@@ -20,7 +23,8 @@ change.}}
 **Proposed next step:** `{{skill}} {{args}}` (written into the task block, `status: proposed`)
 {{or: "none: move to Done if you agree".}}
 {{When the next step waits for the PR reviewers: "Publish the PR if needed, then move this issue
-to Waiting: it returns to AI Queue when a person responds on <PR links>."}}
+to Waiting: it returns to Human Review when a person responds on <PR links>; then queue the
+proposed step."}}
 
 <details><summary>Run details</summary>
 
@@ -28,6 +32,7 @@ to Waiting: it returns to AI Queue when a person responds on <PR links>."}}
 - Security review: {{counts per severity}}; issues: {{#a, #b (private tracker only)}}
 - Self-review plans: {{paths of the PR, code and test review plan files of every round (local)}}
 - Fix rounds: {{task log path of each fix run (local)}}
+- Pending review before the run: {{path of `<stamp>_pending-review.json` (local), the record of the deleted comments}}
 - {{plan text when the run was in plan mode, or other details a reviewer needs}}
 
 </details>
