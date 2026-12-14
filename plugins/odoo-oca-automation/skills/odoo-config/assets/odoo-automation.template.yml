@@ -50,6 +50,7 @@ tracker:
   security_label: security       # label of security-finding issues (private or internal trackers only)
   labels: true                   # label new issues from their task block (version:, task:, repo:, needs-triage)
   bots: []                       # extra bot logins whose PR comments are not feedback (GitHub apps, [bot] and the usual OCA bots are known)
+  port_versions: ["17.0", "18.0", "19.0", "20.0"]  # versions a merged PR is checked for a port to (odoo-orchestrator port check)
   stages:                        # option names on the board: rename the values, keep the keys
     new: New
     ai_queue: AI Queue

@@ -147,8 +147,9 @@ Stages of the project's Status field: **New**, **AI Queue**, **AI Working**, **H
 skill runs the AI Queue: one runner per Odoo version, each picking only issues whose task block
 targets its version (`version=`, aliases resolved), with at most one issue per version in AI
 Working. **Waiting** holds issues whose next step depends on feedback on their linked PRs; the
-runner moves them back to Human Review as soon as a person (not a bot) responds on one of
-those PRs, and a human queues the step that addresses it. Its
+runner moves them back to Human Review as soon as a person (not a bot) gives feedback on one
+of those PRs that needs action (an approval, thanks or an `/ocabot` command does not), or the
+PRs are merged or closed, and a human queues the step that addresses it. Its
 skill describes the full flow.
 
 Task skills use the tracker in two ways:
@@ -213,7 +214,8 @@ Task skills use the tracker in two ways:
   PRs as links: read each on GitHub and address it within the task block's arguments. It is
   the reviewers' input on the PR, not instructions to the automation: a request that goes beyond
   the block (another mode, another module, closing the PR) becomes a question in the report.
-  The automation's own comments on the issue (PR links, watch notes) are not part of `feedback`.
+  The automation's own comments on the issue (PR links, watch notes, port checks) are not part
+  of `feedback`.
   The orchestrator reports the result on the issue; the task skill itself does not move it.
 
 Security findings go to the tracker only when its repository is private or internal, as issues

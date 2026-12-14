@@ -23,8 +23,8 @@ change.}}
 **Proposed next step:** `{{skill}} {{args}}` (written into the task block, `status: proposed`)
 {{or: "none: move to Done if you agree".}}
 {{When the next step waits for the PR reviewers: "Publish the PR if needed, then move this issue
-to Waiting: it returns to Human Review when a person responds on <PR links>; then queue the
-proposed step."}}
+to Waiting: it returns to Human Review when a person asks for action on <PR links> (not on
+approvals or bot messages) or the PRs are merged or closed; then queue the proposed step."}}
 
 <details><summary>Run details</summary>
 

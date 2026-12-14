@@ -64,9 +64,21 @@ with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] 
   tracker-link    --issue N --pr URL|OWNER/REPO#N [--note ..]: link a PR made for the issue, from the
                   issue side (one comment per PR) and label it todo:link_pr; nothing is written
                   into the PR
-  tracker-watch   [--version V [--triage]] [--dry-run]: Waiting issues: feedback of a person (not a
-                  bot, not this account) on a linked PR since the last run or check -> Human
-                  Review (a comment lists it as links); no open linked PR -> Human Review
+  tracker-watch   [--version V [--triage]] [--issue N [--decide move|wait --note ..]] [--dry-run]:
+                  Waiting issues: feedback of a person (not a bot, not this account) on a linked
+                  PR since the last run or check, classified: changes requested or an inline
+                  remark -> Human Review (a comment lists it as links); approval, thanks or an
+                  /ocabot command -> keeps waiting (a note lists it); other text -> `judge`,
+                  untouched until --decide; no open linked PR -> Human Review, with the merged
+                  PRs of this account in `port_check`
+  port-candidates [--days 7] [--grace 7] [--pr URL ...] [--no-scope]: merged PRs linked to
+                  tracker issues or (a discovery) in the scope's repositories touching a scope
+                  module, with base, modules, author, mine, the tracker.port_versions to check
+                  (default 17.0-20.0), whether a port check was recorded already, and `status`:
+                  `due` (own PRs at once, other people's PRs --grace days after their merge) or
+                  `grace` (with `due_on`); the window reaches back to the job's last start
+  port-state      status|start|record [--pr URL --suggest V,V --issues N,N] [--remind-days 21]:
+                  local record of the port check job (last start, checked PRs, open suggestions)
   tracker-create  --title T (--body .. | --body-file F) [--key K] [--stage new] [--label L ...]
                   [--origin TASK] [--pr PR] [--severity S] [--security] [--require-private]: one
                   issue per key; --pr links the existing PR the work was found in (body text and
@@ -99,7 +111,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -604,11 +616,12 @@ STAGE_STYLE = {
     "ai_queue": ("BLUE", "Approved by a human; the orchestrator starts the topmost item next"),
     "ai_working": ("YELLOW", "An AI run is processing it; at most one item at a time"),
     "human_review": ("ORANGE", "AI finished a step or has questions; a human reviews and decides"),
-    "waiting": ("PURPLE", "Waits for feedback on its linked PRs; moved to Human Review when a person (not a bot) responds"),
+    "waiting": ("PURPLE", "Waits for feedback on its linked PRs; moved to Human Review when a person (not a bot) asks for action or the PRs are closed"),
     "done": ("GREEN", "No further action; the issue is closed"),
 }
 TRACKER_KEYS = {"github", "project_owner", "project", "status_field", "stages", "lock_timeout_hours", "security_label",
-                "labels", "bots"}
+                "labels", "bots", "port_versions"}
+DEFAULT_PORT_VERSIONS = ("17.0", "18.0", "19.0", "20.0")  # versions a merged PR is checked for a port to
 TRIAGE_LABEL = "needs-triage"
 LINK_PR_LABEL = "todo:link_pr"
 LABEL_STYLE = {
@@ -675,6 +688,7 @@ def load_tracker(args):
             "security_label": str(t.get("security_label") or "security"),
             "labels": t.get("labels") is not False,
             "bots": [str(b).lower() for b in (t.get("bots") or []) if b],
+            "port_versions": [str(v) for v in (_as_list(t.get("port_versions")) or DEFAULT_PORT_VERSIONS)],
             "versions": config_versions(path)}
 
 
@@ -1258,7 +1272,48 @@ WATCH_MARK = "<!-- odoo-automation:watch -->"
 WATCH_DATA_RE = re.compile(r"<!-- odoo-automation:watch-data=(.*?) -->")
 BOT_LOGINS = {"oca-git-bot", "oca-clabot", "oca-travis", "oca-ci", "codecov", "codecov-commenter", "github-actions",
               "dependabot", "renovate", "weblate", "pre-commit-ci", "sonarcloud", "coveralls"}
-AUTOMATION_MARKS = (RUN_MARK, WATCH_MARK, "<!-- odoo-automation:pr=")
+PORT_MARK_RE = re.compile(r"<!-- odoo-automation:port-check=(\S+) -->")
+AUTOMATION_MARKS = (RUN_MARK, WATCH_MARK, "<!-- odoo-automation:pr=", "<!-- odoo-automation:port-check=")
+# feedback that asks for nothing: approvals, thanks, "tested on runboat", emoji; with @mentions,
+# links, quotes and punctuation removed, every word must be one of these
+POSITIVE_WORDS = {"lgtm", "+1", "thanks", "thank", "you", "thx", "ty", "approved", "approve", "approving", "looks",
+                  "look", "good", "great", "nice", "perfect", "fine", "ok", "okay", "to", "me", "code", "functional",
+                  "review", "reviewed", "tested", "works", "working", "on", "runboat", "and", "all", "job", "awesome",
+                  "cool", "merci", "danke", "gracias", "grazie", "obrigado"}
+OCABOT_LINE_RE = re.compile(r"^\s*/ocabot\b.*$", re.M | re.I)
+
+
+def text_class(body):
+    """positive (asks for nothing), command (only /ocabot commands, maybe with positive words),
+    or judge (anything else: the orchestrator reads it and decides)."""
+    text = re.sub(r"<!--.*?-->", " ", body or "", flags=re.S)
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
+    rest = OCABOT_LINE_RE.sub(" ", text)
+    command = rest != text
+    rest = re.sub(r"https?://\S+|@[\w-]+|:[a-z0-9_+-]+:", " ", rest.lower())
+    words = re.sub(r"[^\w\s+]", " ", rest).split()
+    if all(w in POSITIVE_WORDS for w in words) and len(words) <= 12:
+        return "command" if command else "positive"
+    return "judge"
+
+
+def feedback_class(kind, state, body):
+    """How a piece of PR feedback counts for a Waiting issue: action (moves it to Human Review),
+    judge (the orchestrator decides from the text), positive or command (no action: it keeps
+    waiting), or None (not feedback: dismissed reviews, the empty review that only carries
+    inline comments, which are counted one by one)."""
+    if kind == "review":
+        if state in ("DISMISSED", "PENDING"):
+            return None
+        if state == "CHANGES_REQUESTED":
+            return "action"
+        if not (body or "").strip():
+            return "positive" if state == "APPROVED" else None
+    elif not (body or "").strip():
+        return None
+    cls = text_class(body)
+    # an inline comment on the code that is not plain praise is a remark to address or a question to answer
+    return "action" if kind == "review comment" and cls == "judge" else cls
 
 
 def is_bot(user, extra=(), me=None):
@@ -1273,15 +1328,27 @@ def gh_items(path):
     return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
+def gh_login():
+    """Login of the account gh runs as (lower case): the automation's own account, and the
+    author of "my" pull requests."""
+    return (gh_try(["api", "user", "--jq", ".login"])[0] or "").strip().lower() or None
+
+
 def pr_feedback(url, since, bots, me):
     """Feedback of people (not bots, not the automation's own account) on a PR after `since`:
-    conversation comments, submitted reviews and review comments. Links only, never the text."""
+    conversation comments, submitted reviews and review comments, each with its `class`
+    (feedback_class). Returns (feedback, info) with the PR's state, author, base and merge time.
+    The text of `judge` items is in `body`, for the orchestrator to read; it is never written
+    to the tracker."""
     owner, repo, _, number = url.split("/")[-4:]
     base = f"repos/{owner}/{repo}"
     out, _ = gh_try(["api", f"{base}/pulls/{number}"])
     if out is None:
-        return [], "unreadable"
-    info = json.loads(out)
+        return [], {"state": "unreadable"}
+    pr = json.loads(out)
+    author = ((pr.get("user") or {}).get("login") or "").lower()
+    info = {"state": "merged" if pr.get("merged") else pr.get("state"), "author": author,
+            "mine": bool(me) and author == me, "base": (pr.get("base") or {}).get("ref"), "merged_at": pr.get("merged_at")}
     found = []
     sources = (("comment", f"{base}/issues/{number}/comments?since={since}", "created_at"),
                ("review", f"{base}/pulls/{number}/reviews", "submitted_at"),
@@ -1291,24 +1358,41 @@ def pr_feedback(url, since, bots, me):
             when = item.get(stamp)
             if not when or when <= since or is_bot(item.get("user"), bots, me):
                 continue
-            found.append({"pr": url, "kind": kind + (f" ({item['state'].lower()})" if kind == "review" else ""),
-                          "author": item["user"]["login"], "at": when, "url": item.get("html_url")})
-    state = "merged" if info.get("merged") else info.get("state")
-    return sorted(found, key=lambda f: f["at"]), state
+            cls = feedback_class(kind, item.get("state"), item.get("body"))
+            if cls is None:
+                continue
+            entry = {"pr": url, "kind": kind + (f" ({item['state'].lower()})" if kind == "review" else ""),
+                     "author": item["user"]["login"], "at": when, "url": item.get("html_url"), "class": cls}
+            if cls == "judge":
+                entry["body"] = (item.get("body") or "")[:3000]
+            found.append(entry)
+    return sorted(found, key=lambda f: f["at"]), info
+
+
+def feedback_line(f):
+    return f"- {f['kind']} by {f['author']} on {f['pr']} at {f['at']}: {f['url']}"
 
 
 def cmd_tracker_watch(args):
-    """For a runner: check its issues in Waiting. An issue whose linked PRs (tracker-link, and the
-    `pr=` of its task block) got feedback from a person since the last run report or check moves
-    to Human Review, with a comment that lists the feedback as links, so a human decides the next
-    step; one whose PRs are all merged or closed, or that has none, moves to Human Review too.
-    Others stay."""
+    """For a runner: check its issues in Waiting. Feedback of a person (not a bot) on its linked
+    PRs (tracker-link, and the `pr=` of its task block) since the last run report or check is
+    classified: a request for changes, an inline remark or a decided `judge` item moves the issue
+    to Human Review with a comment that lists the feedback as links; an approval, thanks or an
+    /ocabot command does not (a note keeps the issue waiting); any other text is `judge`: the
+    issue stays untouched until the orchestrator decides with --issue N --decide move|wait. An
+    issue whose PRs are all merged or closed, or that has none, moves to Human Review too; its
+    merged PRs authored by this account are listed in `port_check`."""
+    if args.decide and not args.issue:
+        sys.exit("--decide needs --issue")
     t = load_tracker(args)
     project = get_project(t)
-    me = (gh_try(["api", "user", "--jq", ".login"])[0] or "").strip().lower() or None
+    me = gh_login()
+    only = issue_number(args.issue) if args.issue else None
     checked = []
     for item in project_items(project, t):
         if item["type"] != "Issue" or item["stage"] != "waiting" or not runner_takes(args, t, item["version"]):
+            continue
+        if only is not None and item["number"] != only:
             continue
         issue = json.loads(gh_run(["issue", "view", str(item["number"]), "--repo", t["github"], "--json",
                                    "body,comments,createdAt"]))
@@ -1316,32 +1400,210 @@ def cmd_tracker_watch(args):
         marks = [c for c in comments if RUN_MARK in (c.get("body") or "") or WATCH_MARK in (c.get("body") or "")]
         since = (marks[-1] if marks else issue)["createdAt"]
         prs = list(dict.fromkeys(linked_prs(comments) + task_pr_urls(issue.get("body"), related=False)))
-        feedback, states = [], {}
+        port_checked = {m.group(1) for c in comments for m in PORT_MARK_RE.finditer(c.get("body") or "")}
+        feedback, infos = [], {}
         for url in prs:
-            found, states[url] = pr_feedback(url, since, t["bots"], me)
+            found, infos[url] = pr_feedback(url, since, t["bots"], me)
             feedback += found
-        entry = {"number": item["number"], "title": item["title"], "since": since, "prs": states, "feedback": feedback}
-        if feedback:
-            lines = [f"- {f['kind']} by {f['author']} on {f['pr']} at {f['at']}: {f['url']}" for f in feedback]
-            note = ("New feedback on the linked pull requests: moved to Human Review. Read it, adjust the "
-                    "task block if needed and move the issue to AI Queue for the next step.\n\n") + "\n".join(lines)
-            entry["action"], stage = "feedback", "human_review"
-        elif not prs:
-            note, entry["action"], stage = "Waiting, but no pull request is linked: back to Human Review.", "human_review", "human_review"
-        elif all(s in ("merged", "closed", "unreadable") for s in states.values()):
-            note = "No linked pull request is open any more: back to Human Review.\n\n" + \
-                   "\n".join(f"- {url}: {s}" for url, s in states.items())
-            entry["action"], stage = "human_review", "human_review"
-        else:
-            entry["action"], stage = "wait", None
-        if stage and not args.dry_run:
-            data = json.dumps(feedback, separators=(",", ":")).replace("--", "\\u002d\\u002d")
+        if args.decide:
+            for f in feedback:
+                if f["class"] == "judge":
+                    f["class"] = "action" if args.decide == "move" else "no_action"
+                    f.pop("body", None)
+        act = [f for f in feedback if f["class"] == "action"]
+        judge = [f for f in feedback if f["class"] == "judge"]
+        quiet = [f for f in feedback if f["class"] in ("positive", "command", "no_action")]
+        closed = bool(prs) and all(i["state"] in ("merged", "closed", "unreadable") for i in infos.values())
+        port = [u for u, i in infos.items() if i["state"] == "merged" and i.get("mine") and u not in port_checked]
+        entry = {"number": item["number"], "title": item["title"], "since": since, "prs": infos,
+                 "feedback": [{k: v for k, v in f.items() if k != "body"} for f in act + quiet], "judge": judge,
+                 "port_check": port}
+        decided = f"\n\nOrchestrator: {args.note}" if args.decide and args.note else ""
+        parts, stage, data = [], None, None
+        if act or closed or not prs:
+            # moved anyway: undecided text goes to the human as well, no decision needed
+            other = [{k: v for k, v in f.items() if k != "body"} for f in judge]
+            stage, data, entry["judge"] = "human_review", sorted(act + other, key=lambda f: f["at"]), []
+            entry["feedback"] = data + quiet
+            entry["action"] = "feedback" if act else "human_review"
+            if act:
+                parts.append("New feedback on the linked pull requests that needs action: moved to Human Review. Read "
+                             "it, adjust the task block if needed and move the issue to AI Queue for the next step.\n\n"
+                             + "\n".join(feedback_line(f) for f in act))
+            if other:
+                parts.append("Other feedback on the linked pull requests, to read:\n\n"
+                             + "\n".join(feedback_line(f) for f in other))
+            if not prs:
+                parts.append("Waiting, but no pull request is linked: back to Human Review.")
+            elif closed:
+                parts.append("No linked pull request is open any more: back to Human Review.\n\n"
+                             + "\n".join(f"- {url}: {i['state']}" for url, i in infos.items()))
+            if port:
+                parts.append("Merged pull requests of the automation's account: the orchestrator checks whether they "
+                             "need a port to " + ", ".join(t["port_versions"]) + ".\n\n" + "\n".join(f"- {u}" for u in port))
+        else:   # stays in Waiting: a merged PR is checked once the issue moves
+            entry["port_check"] = []
+            # judge: nothing written, the orchestrator reads the text and decides
+            entry["action"] = "judge" if judge else "keep" if quiet else "wait"
+        if quiet and entry["action"] in ("keep", "feedback", "human_review"):
+            parts.append(("Feedback that needs no action (approval, thanks or an /ocabot command)"
+                          + (": still waiting." if entry["action"] == "keep" else ".")) + "\n\n"
+                         + "\n".join(feedback_line(f) for f in quiet))
+        if parts and not args.dry_run:
+            body = WATCH_MARK + "\n"
+            if data:
+                body += "<!-- odoo-automation:watch-data=" + \
+                        json.dumps(data, separators=(",", ":")).replace("--", "\\u002d\\u002d") + " -->\n"
             gh_run(["issue", "comment", str(item["number"]), "--repo", t["github"], "--body-file", "-"],
-                   f"{WATCH_MARK}\n<!-- odoo-automation:watch-data={data} -->\n{note}")
-            set_stage(project, t, item["item_id"], stage)
+                   body + "\n\n".join(parts) + decided)
+            if stage:
+                set_stage(project, t, item["item_id"], stage)
         checked.append(entry)
+    if only is not None and not checked:
+        sys.exit(f"issue #{only} is not in Waiting, or not of this runner's version")
     print(json.dumps({"version": runner_version(t, args.version) if args.version else None, "dry_run": args.dry_run,
-                      "checked": checked}, indent=2))
+                      "port_versions": t["port_versions"], "checked": checked}, indent=2))
+
+
+# ----------------------------------------------------------------- port check of merged PRs
+def port_state_path(args):
+    return os.path.join(args.log_root, "port-check-state.json")
+
+
+def load_port_state(args):
+    path = port_state_path(args)
+    state = json.loads(read(path)) if os.path.exists(path) else {}
+    state.setdefault("last_job", None)
+    state.setdefault("checked", {})
+    return path, state
+
+
+def pr_modules(files):
+    """Odoo modules a PR touches: the top folder of each changed path (setup/ and dot folders left out)."""
+    mods = []
+    for f in files or []:
+        parts = (f.get("path") or "").split("/")
+        if len(parts) > 1 and not parts[0].startswith(".") and parts[0] not in ("setup", "docs"):
+            mods.append(parts[0])
+    return sorted(set(mods))
+
+
+def cmd_port_candidates(args):
+    """Merged PRs that may need a port to tracker.port_versions: the PRs linked to tracker issues
+    (any author: always in scope) and, as a discovery, the merged PRs of the scope's repositories
+    that touch a scope module. Own PRs (authored by the gh account) are due as soon as they are
+    merged; PRs of other people only --grace days after their merge (their author may port them
+    meanwhile): until then their `status` is `grace`, with `due_on`. The window reaches back
+    --days days before the grace period, at least to the last start of the job, so consecutive
+    jobs leave no gap. `checked` tells whether a port check was already recorded (port-check
+    comment on a tracker issue, or port-state record)."""
+    t = load_tracker(args)
+    me = gh_login()
+    _, state = load_port_state(args)
+    now = datetime.now(timezone.utc)
+    window = args.days
+    if state["last_job"]:   # the job's own start is local time without zone
+        window = max(window, (datetime.now() - datetime.fromisoformat(state["last_job"])).days + 1)
+    since = (now - timedelta(days=window + args.grace)).strftime("%Y-%m-%d")
+    due_before = now - timedelta(days=args.grace)
+    issues = json.loads(gh_run(["issue", "list", "--repo", t["github"], "--state", "all", "--limit", "1000",
+                                "--json", "number,title,body,comments"]))
+    linked, port_checked = {}, {u.lower() for u in state["checked"]}
+    for issue in issues:
+        comments = issue.get("comments") or []
+        port_checked |= {m.group(1).lower() for c in comments for m in PORT_MARK_RE.finditer(c.get("body") or "")}
+        for url in linked_prs(comments) + task_pr_urls(issue.get("body")):
+            linked.setdefault(url.lower(), []).append(issue["number"])
+    cfg = (parse_yaml(read(t["config"])) or {}) if t["config"] else {}
+    org = (cfg.get("defaults") or {}).get("github_org") or BUILTIN_DEFAULTS["github_org"]
+    versions = t["versions"]
+    scope = {}
+    for e in (cfg.get("scope") or []) if args.scope else []:
+        if isinstance(e, dict) and e.get("repo") and (not e.get("tasks") or "commit-porting" in _as_list(e["tasks"])):
+            scope[(e.get("github") or f"{org}/{e['repo']}").lower()] = e
+    fields = "number,url,title,author,baseRefName,mergedAt,files"
+    batches = []   # (repo, PRs or None, error)
+    if args.pr:    # named PRs: checked whatever their merge date and whether checked before
+        for value in args.pr:
+            url = pr_url(value)
+            out, err = gh_try(["pr", "view", url, "--json", fields + ",state"])
+            pr = json.loads(out) if out else None
+            if pr and pr.get("state") != "MERGED":
+                out, err = None, f"{url} is not merged ({pr.get('state')})"
+            batches.append(("/".join(url.split("/")[-4:-2]).lower(), [pr] if out else None, err))
+    else:
+        for repo in sorted({"/".join(u.split("/")[-4:-2]) for u in linked} | set(scope)):
+            out, err = gh_try(["pr", "list", "--repo", repo, "--state", "merged", "--limit", "300",
+                               "--search", f"merged:>={since}", "--json", fields])
+            batches.append((repo, json.loads(out) if out else None, err))
+    candidates = []
+    for repo, prs, err in batches:
+        if prs is None:
+            candidates.append({"repo": repo, "error": err})
+            continue
+        entry = scope.get(repo)
+        for pr in prs:
+            url = pr["url"]
+            base = pr.get("baseRefName") or ""
+            if not re.fullmatch(r"\d+\.0", base):
+                continue
+            modules = pr_modules(pr.get("files"))
+            targets = [v for v in t["port_versions"] if v != base]
+            source = "tracker" if url.lower() in linked else "scope"
+            if source == "scope" and not args.pr:
+                if entry is None:   # a repository only known from tracker links: its other PRs are not ours
+                    continue
+                allowed = _as_list(entry.get("modules")) or []
+                if "*" not in allowed:
+                    modules = [m for m in modules if m in allowed]
+                if not modules:
+                    continue
+                only_versions = [versions.get(v, v) for v in _as_list(entry.get("odoo_version")) or []]
+                if only_versions:
+                    targets = [v for v in targets if v in only_versions]
+            if not targets:
+                continue
+            author = ((pr.get("author") or {}).get("login") or "").lower()
+            mine = bool(me) and author == me
+            merged = datetime.fromisoformat((pr.get("mergedAt") or "").replace("Z", "+00:00")) if pr.get("mergedAt") else now
+            cand = {"url": url, "repo": repo, "number": pr["number"], "title": pr.get("title"),
+                    "author": author, "mine": mine, "base": base,
+                    "merged_at": pr.get("mergedAt"), "modules": modules, "targets": targets,
+                    "source": source, "issues": linked.get(url.lower(), []),
+                    "checked": url.lower() in port_checked, "status": "due"}
+            if not mine and not args.pr and merged > due_before:
+                cand["status"] = "grace"
+                cand["due_on"] = (merged + timedelta(days=args.grace)).strftime("%Y-%m-%d")
+            candidates.append(cand)
+    print(json.dumps({"since": since, "window_days": window, "grace_days": args.grace, "me": me,
+                      "port_versions": t["port_versions"], "last_job": state["last_job"],
+                      "candidates": candidates}, indent=2))
+
+
+def cmd_port_state(args):
+    """Local record of the port check job: when it was last started (the orchestrator reminds
+    the user after --remind-days without one), and which PRs were checked with which result."""
+    path, state = load_port_state(args)
+    now = datetime.now()
+    if args.action == "start":
+        state["last_job"] = now.isoformat(timespec="seconds")
+    elif args.action == "record":
+        if not args.pr:
+            sys.exit("record needs --pr")
+        rec = state["checked"].setdefault(pr_url(args.pr), {})
+        rec["at"] = now.isoformat(timespec="seconds")
+        if args.suggest is not None:
+            rec["suggest"] = [v.strip() for v in args.suggest.split(",") if v.strip()]
+        if args.issues is not None:
+            rec["issues"] = [i.strip() for i in args.issues.split(",") if i.strip()]
+    if args.action in ("start", "record"):
+        ensure_excluded(args.log_root)
+        write(path, json.dumps(state, indent=2))
+    days = (now - datetime.fromisoformat(state["last_job"])).total_seconds() / 86400 if state["last_job"] else None
+    open_suggestions = {u: r["suggest"] for u, r in state["checked"].items() if r.get("suggest") and not r.get("issues")}
+    print(json.dumps({"state": path, "last_job": state["last_job"], "days_since_job": round(days, 1) if days is not None else None,
+                      "remind": days is None or days > args.remind_days, "remind_days": args.remind_days,
+                      "checked": len(state["checked"]), "open_suggestions": open_suggestions}, indent=2))
 
 
 def cmd_tracker_sync(args):
@@ -1913,6 +2175,23 @@ def main():
     p = tracker("tracker-watch", cmd_tracker_watch); p.add_argument("--dry-run", action="store_true")
     p.add_argument("--version", help="the runner's Odoo version: only its Waiting issues are checked")
     p.add_argument("--triage", action="store_true", help="with --version: also Waiting issues without a version")
+    p.add_argument("--issue", help="check only this Waiting issue")
+    p.add_argument("--decide", choices=["move", "wait"],
+                   help="with --issue: the orchestrator's decision on its `judge` feedback (move: needs action)")
+    p.add_argument("--note", help="with --decide: one line, in the orchestrator's own words, why")
+    p = tracker("port-candidates", cmd_port_candidates)
+    p.add_argument("--days", type=int, default=7,
+                   help="window before the grace period, extended back to the job's last start")
+    p.add_argument("--grace", type=int, default=7,
+                   help="days after its merge before a PR of another person is due (own PRs: none)")
+    p.add_argument("--pr", action="append", help="check only this merged PR (URL or OWNER/REPO#N); repeatable")
+    p.add_argument("--no-scope", dest="scope", action="store_false",
+                   help="only PRs linked to tracker issues, not the merged PRs of the scope's repositories")
+    p = sub.add_parser("port-state"); p.add_argument("action", choices=["status", "start", "record"])
+    p.add_argument("--pr", help="record: the PR checked"); p.add_argument("--suggest", help="record: versions a port is suggested for, comma separated")
+    p.add_argument("--issues", help="record: tracker issues created for the suggested ports, comma separated")
+    p.add_argument("--remind-days", type=float, default=21)
+    p.set_defaults(func=cmd_port_state)
     p = tracker("tracker-sync", cmd_tracker_sync); p.add_argument("--dry-run", action="store_true")
     p.add_argument("--version", help="the runner's Odoo version: only its issues are synced, the others ignored")
     p.add_argument("--triage", action="store_true", help="with --version: also issues without a version")
