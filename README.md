@@ -228,7 +228,13 @@ Example, migrating a module inside a company fork from a dev workspace:
   Python 3 standard library only) with an `automation.ps1` wrapper for PowerShell.
 
 Commits created with AI help carry an `Assisted-by:` trailer, not
-`Co-Authored-By:`. The manifest version is not bumped in PRs; the OCA bot bumps it
+`Co-Authored-By:`. Three layers enforce it: the skills say so; the plugin ships a
+`PreToolUse` hook (`hooks/hooks.json`, `hooks/block-ai-coauthor.sh`; bash, grep and sed
+only) that blocks any `git commit` whose message (`-m`, heredoc or `-F` file) credits an AI
+with `Co-Authored-By:`; and `attribution.commit` in `.claude/settings.json` replaces Claude
+Code's default `Co-Authored-By: Claude ...` trailer. Cloud sessions read only the
+repository's committed `.claude/settings.json`, so for jobs in other repositories set
+`attribution.commit` in `~/.claude/settings.json` or rely on the hook. The manifest version is not bumped in PRs; the OCA bot bumps it
 on merge (`ocabot merge patch|minor|major|nobump`). Repositories without the bot
 follow their own habit, read from their merged PRs.
 

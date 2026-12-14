@@ -410,7 +410,10 @@ scripts that the skills must follow. Then:
   `.github/*commit-message*`, `CONTRIBUTING`, `CLAUDE.md` or `AGENTS.md`), those win where they
   differ; `workspace.commit_rules` and `workspace.pr_template` of the project configuration name
   them when set. Commits produced with AI help carry an `Assisted-by:` trailer, never
-  `Co-Authored-By:`.
+  `Co-Authored-By:`. This overrides Claude Code's own commit attribution (its
+  `Co-Authored-By: Claude ...` line): do not add that line, not even next to `Assisted-by:`.
+  The plugin's `hooks/block-ai-coauthor.sh` blocks any `git commit` whose message credits an
+  AI with `Co-Authored-By:`; when it does, remove the line and commit again.
 - **Public actions stay in `github`.** Comments, claims on issues, reviews and PRs are made in
   `github` (and in `migration_issue`, when given). When `source_github` or the parent of a fork
   differs from `github`, read it (existing PRs, migration issues, CI) but never comment, review

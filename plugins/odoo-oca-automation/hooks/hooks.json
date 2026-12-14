@@ -1,0 +1,17 @@
+{
+  "description": "Block git commits that credit an AI assistant with Co-Authored-By; AI help is credited with Assisted-by only.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/block-ai-coauthor.sh\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

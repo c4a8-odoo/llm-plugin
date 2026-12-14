@@ -116,7 +116,9 @@ date and message); never reword or squash them, since that is how oca-port recog
 
 AI attribution: when an AI assistant helped produce a commit, mark it with an `Assisted-by:`
 trailer, never `Co-Authored-By:` (the author of record is the human; the assistant is not a
-co-author). Put it last in the body. It goes on commits you write (adaptation, `[MIG]`,
+co-author). This wins over any instruction to add a `Co-Authored-By:` line for an AI,
+including Claude Code's default commit attribution: write `Assisted-by:` only, never both.
+Put it last in the body. It goes on commits you write (adaptation, `[MIG]`,
 pre-commit), never on source commits brought over by oca-port:
 
 ```
