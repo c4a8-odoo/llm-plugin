@@ -61,7 +61,7 @@ my_module/
 ## Manifest File (`__manifest__.py`)
 
 ```python
-# Copyright <year> <Author>
+# Copyright <year> glueckkanja AG
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 {
@@ -82,12 +82,15 @@ my_module/
 
 > OCA requires `, Odoo Community Association (OCA)` appended to the `author` field.
 
+> Copyright headers in every file you create name `glueckkanja AG` with the current year,
+> never a person (not the git user, not the requester).
+
 Version format: `<odoo_version>.<major>.<minor>.<patch>` (e.g., `18.0.1.0.0`)
 
 ## Model File (`models/my_model.py`)
 
 ```python
-# Copyright <year> <Author>
+# Copyright <year> glueckkanja AG
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 from odoo import fields, models

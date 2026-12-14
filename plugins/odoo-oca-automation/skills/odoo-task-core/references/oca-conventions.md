@@ -26,9 +26,13 @@ in, the repository wins; when in doubt, fetch the current guideline page.
 Python files start with the copyright and license header, no encoding line:
 
 ```python
-# Copyright 2026 <Author or Company>
+# Copyright 2026 glueckkanja AG
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 ```
+
+In a file you create, the copyright holder is always `glueckkanja AG` with the current year,
+never a person (not the git user, not whoever asked for the change). Headers of existing
+files stay as they are (years and authors unchanged), also in files brought over by oca-port.
 
 Use LGPL-3 only when the repo/module already does.
 

@@ -19,7 +19,7 @@ the PR itself leaves the manifest `version` untouched unless it ships migration 
 ## Test skeleton
 
 ```python
-# Copyright 2026 <Author>
+# Copyright 2026 glueckkanja AG
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 from odoo.tests import TransactionCase, tagged
 

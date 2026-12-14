@@ -414,6 +414,8 @@ scripts that the skills must follow. Then:
   `Co-Authored-By: Claude ...` line): do not add that line, not even next to `Assisted-by:`.
   The plugin's `hooks/block-ai-coauthor.sh` blocks any `git commit` whose message credits an
   AI with `Co-Authored-By:`; when it does, remove the line and commit again.
+- Copyright headers in files you create name `glueckkanja AG` (current year), never a person
+  such as the git user; existing headers stay unchanged (`references/oca-conventions.md`).
 - **Public actions stay in `github`.** Comments, claims on issues, reviews and PRs are made in
   `github` (and in `migration_issue`, when given). When `source_github` or the parent of a fork
   differs from `github`, read it (existing PRs, migration issues, CI) but never comment, review

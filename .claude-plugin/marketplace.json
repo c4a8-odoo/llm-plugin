@@ -11,7 +11,7 @@
         {
             "name": "odoo-development",
             "description": "Odoo development plugin.",
-            "version": "1.0.2",
+            "version": "1.0.3",
             "source": "./plugins/odoo-development"
         },
         {
