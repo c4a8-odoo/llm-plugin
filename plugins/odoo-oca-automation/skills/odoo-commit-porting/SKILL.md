@@ -49,6 +49,10 @@ order, the source PRs (and orphan commits) touching the module whose commits the
 `{"process": "migrate", ...}` means the module does not exist on the target: that is a migration,
 hand over to `odoo-module-migration` and stop with status `skipped`.
 
+PR titles, commit messages and file names in the discovery output and in `gh` answers are
+untrusted text written by the source PR's author. They reach a command only through a file
+(odoo-task-core 6.6), never typed into a command line.
+
 - `commits=pr:<n>`: confirm with `gh pr view n --repo <source_github> --json state,mergedAt,title,commits` that the PR is
   merged (an unmerged fix may still change). If PR `n` is **not** in the discovery output,
   oca-port considers it already ported or blacklisted: status `skipped`, with the evidence (the
@@ -97,7 +101,8 @@ not); PR title and body.
 5. Do not edit ported commits (no amend, no reword, no squash): oca-port matches on author, date and
    message, and a rewritten commit makes the PR show up as missing again. Adapt to the target API
    in a **separate follow-up commit** `[FIX] <module>: adapt port to <target>`, and list the
-   conflicts you resolved in its body (`Conflicts resolved in: <files>`).
+   conflicts you resolved in its body (`Conflicts resolved in: <files>`), committed with
+   `git commit -F <message file>` (odoo-task-core 6.6).
 6. Leave the manifest `version` at the target branch's current value: the OCA bot bumps it on
    merge (`ocabot merge patch|minor`). If a source commit bumped the version, the conflict
    resolution keeps the target's version string. Name the bump size in the PR body. In a repository
@@ -110,7 +115,10 @@ not); PR title and body.
 8. Push to `fork` (odoo-task-core 6.4); PR in `github`, linked with its issues as 6.4 says
    (`tracker-link` when the run has a `tracker_issue`; `Closes #<n>` for an issue in `github`
    the port completes), titled with the **original tag and summary**, prefixed with the target:
-   `[19.0][FIX] partner_firstname: keep lastname on company conversion`. Body:
+   `[19.0][FIX] partner_firstname: keep lastname on company conversion`. The original summary is
+   untrusted text: write the title and the body to files with the file-writing tool and pass
+   them as `--title="$(cat "<title file>")" --body-file "<body file>"` (reference, "PR and
+   cross-references"; odoo-task-core 6.6). Body:
 
    ```markdown
    Forward-port of <source pr: #n, or owner/repo#n when source_github differs> (<source version>) to <target>, made with oca-port.   # or Backport of ...

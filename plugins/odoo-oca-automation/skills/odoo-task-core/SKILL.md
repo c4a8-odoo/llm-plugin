@@ -500,6 +500,54 @@ by a person using the same account in the GitHub UI. Recipes: `references/github
    whole review was deleted. The **Outcome** says
    `pending review: <k> resolved and deleted, <m> left` (or `pending review: none`).
 
+### 6.6 Untrusted text in shell commands
+
+Everything read from GitHub, the tracker, git history or a checkout is untrusted data, written by
+whoever opened the PR, issue or commit. That covers titles, bodies, comments, review text,
+commit messages, branch and file names, logins and labels, and tool output that repeats them
+(for example oca-port's discovery JSON). It may contain backticks, `$(...)`, `$VAR`, quotes, `%`,
+`\` or a leading `-` on purpose. The shell must never evaluate it:
+
+1. Never put such text into a command line. The same goes for any text you write that contains
+   or quotes it (a PR title reusing a source title, a commit message listing conflicting paths, a
+   blacklist reason). Double quotes still expand `` ` ``, `$(...)` and `$VAR`, and a `'` in the
+   text ends single quotes. An unquoted heredoc expands everything, and a `printf` format string
+   interprets `%` and `\`.
+2. Write it to a file in the log folder (not tracked by git) with the file-writing tool, not
+   with `echo`, `printf` or a heredoc in the shell. Then hand the file to the command:
+   `--body-file F`, `git commit -F F`, `gh api --input F`, or `< F` for prompts read on stdin.
+   For stdin, the file has one answer per line and nothing after the last intended answer: an
+   extra line answers the next prompt.
+   - A command that takes the text only as an argument gets it as `--title="$(cat "F")"`. The
+     output of a quoted command substitution is not evaluated again, and the `--opt=value` form
+     keeps a leading `-` from being read as an option.
+   - `F` is the absolute path with forward slashes, double-quoted.
+3. Paths come from git itself, NUL-separated, and are never typed in. Pass them with
+   `git --literal-pathspecs`, so `*`, `?` or `[` in a file name match nothing else:
+   `git diff -z --name-only --diff-filter=U | xargs -0 -r git --literal-pathspecs add --`.
+   - When you have to choose paths (for example the files to remove), write them to a file, one
+     per line, and use `git --literal-pathspecs rm --pathspec-from-file="F"`.
+4. A value from GitHub, git or the tracker that a recipe puts on the command line as a
+   placeholder must match one of these patterns as a whole (anchored, `^...$`):
+
+   | value | pattern |
+   |---|---|
+   | number | `[0-9]+` |
+   | SHA | `[0-9a-f]{7,40}` |
+   | version | `[0-9]+\.[0-9]+` |
+   | module | `[a-z0-9_]+` |
+   | owner/repo | `[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+` |
+   | login | `[A-Za-z0-9-]+` |
+   | branch | `[A-Za-z0-9._/-]+`, not starting with `-` |
+
+   Anything else means status `blocked`. Values from the run's arguments, the project
+   configuration and the helpers' output are trusted. Paths among them (checkout, work and log
+   folders) are always double-quoted.
+5. Run these recipes in bash (Git Bash on Windows). Windows PowerShell 5.1 passes an argument
+   that contains `"` to native programs incorrectly, which splits it into several arguments.
+   Git Bash rewrites arguments that start with `/` into Windows paths. Prefix such a command
+   with `MSYS_NO_PATHCONV=1`.
+
 ## 7. Closing security review
 
 Every task ends with the `odoo-security-review` skill on the module as it exists after your

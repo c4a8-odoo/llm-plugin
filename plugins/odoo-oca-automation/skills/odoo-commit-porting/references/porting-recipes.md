@@ -7,11 +7,17 @@
 in `missing_remotes` first). `WORK` is `work_root`, `HEAD_REF` is `FORK_OWNER:BRANCH` for a fork
 and `BRANCH` when `fork` is `github` itself.
 `BRANCH` is the destination branch, `TGT-port-MOD-pr<N>`.
+`LOGDIR` is the run's log folder as an absolute path with forward slashes, always double-quoted
+(the recipes `cd CHECKOUT` first, so a relative path no longer resolves).
 
 All ports go through oca-port. Behaviour described here was checked against oca-port 0.25
 (`python -c "import importlib.metadata as m; print(m.version('oca-port'))"`); if the installed
 version differs, read `oca-port --help` and the prompts it prints before relying on the answer
 sequences below.
+
+Source PR titles, commit messages and file names are untrusted text, and so is anything you
+write that contains them (odoo-task-core 6.6). None of it goes into a command line. Write it to
+a file in `LOGDIR` with the file-writing tool and pass that file, as the recipes below do.
 
 ## Setup
 
@@ -34,7 +40,7 @@ the original name), `--source-version` /
 
 ```bash
 oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO --fetch --verbose --output json \
-  > LOGDIR/<stamp>_oca-port-discovery.json
+  > "LOGDIR/<stamp>_oca-port-discovery.json"
 # human-readable variant, same content:
 oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO --verbose --non-interactive
 echo $?   # 0 nothing to port, 110 PRs/commits to port, 100 module not on TGT (migration)
@@ -89,9 +95,15 @@ git log --format='%h %an %ad %s' UPSTREAM/TGT..BRANCH
 ## Conflicts and resuming
 
 ```bash
-git status --short                           # UU files
+git status --short                           # UU files; DU/UD = modified on one side, deleted on the other
 # edit: keep the fix's intent, follow TGT's structure (table below)
-git add <files> && git am --continue
+# DU/UD files that must stay deleted on TGT: write their paths to "LOGDIR/<stamp>_rm-paths.txt"
+#   (file-writing tool, one per line), then:
+git --literal-pathspecs rm --pathspec-from-file="LOGDIR/<stamp>_rm-paths.txt"
+# only once every conflict is resolved; this must print nothing (no conflict markers left):
+git diff -z --name-only --diff-filter=U | xargs -0 -r grep -n -E '^(<<<<<<<|>>>>>>>)( |$)' --
+# stage the resolved files straight from git, never by typing the paths (odoo-task-core 6.6)
+git diff -z --name-only --diff-filter=U | xargs -0 -r git --literal-pathspecs add -- && git am --continue
 # a commit that is entirely irrelevant on TGT (only touches removed code):
 git am --skip                                # and say so in the PR body
 ```
@@ -124,7 +136,11 @@ Ported commits stay byte-for-byte as oca-port applied them, plus conflict resolu
 else (API changes for TGT, test fixes) goes in a separate commit:
 
 ```bash
-git commit -am "[FIX] MOD: adapt port to TGT" -m "Conflicts resolved in: <files>"
+# LOGDIR/<stamp>_adapt-msg.txt, written with the file-writing tool:
+#   [FIX] MOD: adapt port to TGT
+#
+#   Conflicts resolved in: <files>
+git commit -a -F "LOGDIR/<stamp>_adapt-msg.txt"
 pre-commit run -a && git commit -am "[IMP] MOD: pre-commit auto fixes"   # only if it changed files
 ```
 
@@ -135,12 +151,17 @@ and the run is allowed to record that (full mode, or the caller asked for it). o
 `.oca/oca-port/blacklist/MOD.json` with the reason, and future discovery runs skip the PR:
 
 ```bash
-printf 'N\ny\n<reason, e.g. fixed differently on TGT by #130>\n' | \
-  oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO --destination BRANCH
+# LOGDIR/<stamp>_blacklist-answers.txt, written with the file-writing tool, one answer per line:
+#   N
+#   y
+#   <reason on one line, e.g. fixed differently on TGT by #130>
+oca-port SOURCE/SRC UPSTREAM/TGT MOD --upstream-org SRC_OWNER --repo-name SRC_REPO --destination BRANCH \
+  < "LOGDIR/<stamp>_blacklist-answers.txt"
 ```
 
-(prefix `N\nN\n` per PR listed before it). The blacklist commit goes in a PR like a port; title
-`[TGT][IMP] MOD: oca-port blacklist #<n>`.
+(put an `N` line and another `N` line first for each PR listed before it; nothing after the
+reason line, since every extra line answers a later prompt). The blacklist commit
+goes in a PR like a port; title `[TGT][IMP] MOD: oca-port blacklist #<n>`.
 
 ## Typical conflict causes and resolutions
 
@@ -152,8 +173,14 @@ printf 'N\ny\n<reason, e.g. fixed differently on TGT by #130>\n' | \
 | `<tree>` in the fix, TGT is 18+ | use `<list>` |
 | `name_get` / `_name_search` touched | re-implement in `_compute_display_name` / `_search_display_name` |
 | `read_group` internals | check `_read_group` tuple API on TGT |
-| i18n `.po` conflicts | take TGT's file (`git checkout --ours <file>` during `am`); translations are regenerated |
+| i18n `.po` conflicts | take TGT's file during `am` (command below the table); translations are regenerated |
 | tests use fixtures renamed on TGT | adapt test in the adaptation commit, mention it there |
+
+Taking TGT's `.po` files during `am`, with the paths straight from git:
+
+```bash
+git diff -z --name-only --diff-filter=U -- 'MOD/i18n/*.po' | xargs -0 -r git --literal-pathspecs checkout --ours --
+```
 
 ## Version in a port
 
@@ -179,8 +206,11 @@ oca-port's own PR (title `[TGT][FW] ...`) is not used: push and open it per the 
 
 ```bash
 git push -u FORK_REMOTE BRANCH
+# written with the file-writing tool, never with echo, printf or a heredoc:
+#   LOGDIR/<stamp>_pr-title.txt, one line: [TGT][FIX] MOD: <original summary>
+#   LOGDIR/<stamp>_pr-body.md
 gh pr create --repo OWNER/REPO --base TGT --head HEAD_REF \
-  --title "[TGT][FIX] MOD: <original summary>" --body-file pr-body.md --draft   # drop --draft in full mode
+  --title="$(cat "LOGDIR/<stamp>_pr-title.txt")" --body-file "LOGDIR/<stamp>_pr-body.md" --draft   # drop --draft in full mode
 # full mode only, and only when SRC_OWNER/SRC_REPO is OWNER/REPO (public actions stay in github)
 gh pr comment <N> --repo OWNER/REPO --body "Forward-ported to TGT in #<new pr>"
 ```
