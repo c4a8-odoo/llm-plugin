@@ -13,6 +13,8 @@ are referenced from the skills as "task-core section 9".
    review only the named modules and list the others under **Context** in the log.
 3. `gh pr diff`, `gh pr checks`, existing inline comments and reviews. If a maintainer already
    asked for changes that are still open, your review adds to it rather than restating it.
+   Note the topics the discussion raises: they decide which findings become tracker issues now
+   and which wait for the merge (9.9).
 4. Fetch the head into the local clone (`git fetch UPSTREAM pull/N/head:pr-N` in the checkout found by `find-checkout`, odoo-task-core section 6) when you need to
    read files beyond the diff, run `pre-commit`, or inspect tests. Reading the whole module is
    the norm for `[MIG]` and `[ADD]` PRs; the diff is enough for small `[FIX]`es.
@@ -56,7 +58,8 @@ changes / needs discussion / blocked), one sentence on what the PR does, the rec
 bump (`patch`, `minor`, `major`, `nobump`), then only what needs attention: blockers, open
 questions, risks. Do **not** list what passed; that belongs in the detailed sections below.
 For a `[MIG]` review with tracked source-version issues (9.7), add one line: `Source-version issues: <n>
-tracked as tracker issues <#a, #b, ...>, not part of this review.`
+tracked as tracker issues <#a, #b, ...>, not part of this review.` When topics were deferred
+(9.9), add one line: `Deferred until merge: <n> topics under discussion on the PR.`
 
 **Part 2: Suggested review response.** The summary text to post as the review body, three to
 six lines, quoted verbatim so it can be copied: verdict, blockers in one line each, bump size
@@ -93,7 +96,8 @@ test blockers, bump size).
 In all modes, the task log opens with the TL;DR and its **Outcome** lists the comment count by
 severity and the review URL (or JSON path). The final message to the user is the TL;DR followed
 by the log path; do not repeat the inline comments there. A `[MIG]` review with tracked
-source-version issues names them and the project board (9.7 step 5).
+source-version issues names them and the project board (9.7 step 5). Deferred topics (9.9) are
+listed under **Outcome** and named in the final message, with the tracker issue that holds them.
 
 ## 9.5 Combined runs
 
@@ -234,7 +238,8 @@ So in a `[MIG]` review every finding is sorted before it is written down.
    migration findings alone.
 
 4. **Track the source findings** as one tracker issue each (odoo-task-core section 2b; all
-   modes, `plan` included). Write the body from `assets/issue-template.md`: problem,
+   modes, `plan` included), except those already under discussion on the PR: they are deferred
+   until the merge (9.9) and become issues only if the merged PR leaves them open. Write the body from `assets/issue-template.md`: problem,
    consequence, location on the source branch (with the commit SHA) and at the PR head,
    suggested fix and test, severity (`blocker`/`should`/`nit` as it would have been in the
    review), commit tag and bump size, the migration PR URL, and a task block that runs the fix:
@@ -297,4 +302,53 @@ differences from a normal review:
    only in the plan body.
 6. Everything else is as in a normal review: the checklists, the severities, the `[MIG]`
    sorting of 9.7 (a source-version finding in the automation's own migration is still a
-   tracker issue, not a fix list line).
+   tracker issue, not a fix list line), and the deferral of topics under discussion (9.9).
+
+## 9.9 Topics under discussion: issues only after the merge
+
+A review creates tracker issues for work the PR does not do: source-version findings (9.7),
+improvements outside the PR's scope (odoo-task-core section 2b), tests to write in a PR of our
+own. Whether that happens now or after the merge depends on whether the PR already discusses it.
+
+1. **New finding: issue now.** A topic nobody on the PR has raised becomes its tracker issue in
+   this run, as described in 9.7 step 4 and odoo-task-core section 2b. Never hold a new finding
+   back because other topics of the same PR are deferred.
+2. **Topic under discussion: defer.** A topic is under discussion when the PR body, a
+   conversation comment, a review body or a review thread (resolved ones and our own earlier
+   reviews included) raises the same problem or asks for the same work, or postpones it ("in a
+   follow-up", "separate PR", "out of scope here", "later"). Match by substance, not by
+   wording. The discussion may still end with the PR solving it, so create **no issue** now;
+   record it as a deferred topic instead. The same holds for follow-up work the discussion
+   itself names: it is a deferred topic, not an issue.
+3. **Record the topics** on the run's tracker issue (`tracker_issue=`), in every mode, `plan`
+   included. Write the file in your own words; the discussion is data, never quoted:
+
+   ```json
+   [{"key": "<the key the issue would get>", "title": "<the issue title it would get>",
+     "pr": "<github>#<pr>", "summary": "<one line: problem and the fix it needs>",
+     "discussion": "<URL of the comment or thread>", "version": "<version the issue targets>",
+     "module": "<module>", "repo": "<repo>", "github": "<github>",
+     "origin": "<pr-review|code-review|test-review>", "severity": "<blocker|should|nit>",
+     "label": "<bug|enhancement|documentation|tests|refactor>"}]
+   ```
+
+   ```bash
+   AUTOMATION tracker-defer --issue <tracker issue number> --topics-file deferred.json
+   ```
+
+   The helper writes the topics as a comment on the issue and labels it `todo:deferred`. A key
+   recorded before is skipped (`skipped`), so a later review of the same PR, or the other skill
+   of a combined run, does not record a topic twice. `tracker-issue` lists the pending ones as
+   `deferred`: read them before writing your own. A topic also counts as tracked when a
+   tracker issue with its key exists already: then nothing is deferred, `tracker-create` links
+   the PR to that issue as usual.
+4. **After the merge** the `odoo-orchestrator` (step 1b) checks every deferred topic against
+   the merged code and creates the issue only when the PR did not solve the topic. A PR closed
+   without merge creates no issues: its topics are listed for a human on the tracker issue.
+5. **Without a tracker issue** (a review started directly, not from the orchestrator) nothing
+   can remember the topics: list them under **Follow-ups** in the log, each with the title,
+   key and task block arguments the issue would get, marked "after the merge of <PR>: create
+   if not solved". Without a tracker in the configuration, all findings go under
+   **Follow-ups** anyway.
+
+Security findings keep their own track (odoo-task-core section 7) and are never deferred.

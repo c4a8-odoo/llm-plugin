@@ -180,6 +180,12 @@ Human Review ──human: no more work──▶ Done
   `enhancement`, `documentation`, `tests`, `refactor`) and `severity:` for
   findings. The triage runner swaps `needs-triage` for the labels of the task
   block it writes.
+- Reviews create issues at once only for new findings. A topic the PR's
+  discussion already raises is recorded on the review's issue instead
+  (`tracker-defer`, label `todo:deferred`). Once the PR is merged, the runner
+  (`tracker-deferred`) checks each such topic and creates an issue only when
+  the merged PR left it open. A PR closed without merge creates no issues;
+  its topics are listed on the issue for a human.
 - Security findings become issues labelled `security` only when the tracker
   repository is private or internal; with a public tracker they stay local.
 

@@ -92,7 +92,8 @@ review with four precise comments beats one with forty.
    the source version (from the PR's history, 9.7 step 1; for example a missing license
    header, a test without tags, an outdated
    README fragment) is not commented on: sort it with
-   `odoo-task-core/references/pr-review-frame.md` 9.7 and track it as a tracker issue in New (9.7 step 4).
+   `odoo-task-core/references/pr-review-frame.md` 9.7 and track it as a tracker issue in New (9.7 step 4),
+   or, when the PR's discussion already raises it, defer it until the merge (frame 9.9).
 
 Each finding that stays in the review becomes one inline comment with a severity prefix
 (`blocker:`, `should:`, `nit:`),

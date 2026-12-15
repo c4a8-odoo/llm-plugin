@@ -59,8 +59,8 @@ with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] 
   tracker-claim   --issue N [--version V [--triage]]: AI Queue -> AI Working, undone when another
                   issue of the same version is already in AI Working (exit 3); at most one per
                   version; an issue of another version than the runner's is ignored (exit 3)
-  tracker-issue   --issue N: body, parsed task block, key, runs so far, linked PRs, human feedback since
-                  the last run, stage
+  tracker-issue   --issue N: body, parsed task block, key, runs so far, linked PRs, deferred review
+                  topics still pending, human feedback since the last run, stage
   tracker-link    --issue N --pr URL|OWNER/REPO#N [--note ..]: link a PR made for the issue, from the
                   issue side (one comment per PR) and label it todo:link_pr; nothing is written
                   into the PR
@@ -71,6 +71,15 @@ with the project scope). Common options: [--config FILE] [--tracker OWNER/REPO] 
                   /ocabot command -> keeps waiting (a note lists it); other text -> `judge`,
                   untouched until --decide; no open linked PR -> Human Review, with the merged
                   PRs of this account in `port_check`
+  tracker-defer   --issue N (--topics-file F | --done-file F): review topics already under
+                  discussion on a PR, recorded on the review's issue instead of becoming issues
+                  (label todo:deferred; a key recorded before is skipped); --done-file records
+                  the outcome after the merge (solved, issue + ref, closed, dropped) and removes
+                  the label once no topic is pending
+  tracker-deferred [--version V [--triage]] [--dry-run]: issues labelled todo:deferred (open or
+                  closed, not parked) with their pending topics: `check` (PR merged: decide and
+                  record with tracker-defer), `closed` (PR closed unmerged: recorded at once, no
+                  issue), `waiting` (PR still open)
   port-candidates [--days 7] [--grace 7] [--pr URL ...] [--no-scope]: merged PRs linked to
                   tracker issues or (a discovery) in the scope's repositories touching a scope
                   module, with base, modules, author, mine, the tracker.port_versions to check
@@ -624,10 +633,12 @@ TRACKER_KEYS = {"github", "project_owner", "project", "status_field", "stages", 
 DEFAULT_PORT_VERSIONS = ("17.0", "18.0", "19.0", "20.0")  # versions a merged PR is checked for a port to
 TRIAGE_LABEL = "needs-triage"
 LINK_PR_LABEL = "todo:link_pr"
+DEFERRED_LABEL = "todo:deferred"
 LABEL_STYLE = {
     "security": ("B60205", "Security finding (odoo-security-review); private tracker only"),
     TRIAGE_LABEL: ("FBCA04", "No task block or no version yet: the triage runner writes one"),
     LINK_PR_LABEL: ("E99695", "Related to an existing PR: link it in the issue's Development section, then remove this label"),
+    DEFERRED_LABEL: ("BFDADC", "Review topics under discussion on a PR: checked once the PR is merged; the orchestrator removes this label"),
     "bug": ("D73A4A", "Something does not work: a [FIX]"),
     "enhancement": ("A2EEEF", "New feature or improvement: an [IMP] or [ADD]"),
     "documentation": ("0075CA", "README or usage documentation: a [DOC]"),
@@ -1018,6 +1029,8 @@ def cmd_tracker_issue(args):
     data["last_run"] = comments[last_run] if last_run is not None else None
     data["runs"] = sum(1 for c in comments if RUN_MARK in (c.get("body") or ""))
     data["prs"] = linked_prs(comments)
+    # review topics deferred until their PR is merged and not checked yet (tracker-defer)
+    data["deferred"] = deferred_topics(comments)[0]
     # human feedback: the comments of people since the last run; the automation's own comments
     # (PR links, watch notes) are not instructions
     data["feedback"] = [{"author": (c.get("author") or {}).get("login"), "created": c.get("createdAt"), "body": c.get("body"),
@@ -1273,7 +1286,13 @@ WATCH_DATA_RE = re.compile(r"<!-- odoo-automation:watch-data=(.*?) -->")
 BOT_LOGINS = {"oca-git-bot", "oca-clabot", "oca-travis", "oca-ci", "codecov", "codecov-commenter", "github-actions",
               "dependabot", "renovate", "weblate", "pre-commit-ci", "sonarcloud", "coveralls"}
 PORT_MARK_RE = re.compile(r"<!-- odoo-automation:port-check=(\S+) -->")
-AUTOMATION_MARKS = (RUN_MARK, WATCH_MARK, "<!-- odoo-automation:pr=", "<!-- odoo-automation:port-check=")
+DEFER_MARK = "<!-- odoo-automation:deferred -->"
+DEFER_DATA_RE = re.compile(r"<!-- odoo-automation:deferred-data=(.*?) -->")
+DEFER_DONE_RE = re.compile(r"<!-- odoo-automation:deferred-done=(\S+) -->")
+DEFER_FIELDS = ("key", "title", "pr", "summary", "discussion", "version", "module", "repo", "github", "origin",
+                "severity", "label")
+DEFER_OUTCOMES = ("solved", "issue", "closed", "dropped")
+AUTOMATION_MARKS = (RUN_MARK, WATCH_MARK, DEFER_MARK, "<!-- odoo-automation:pr=", "<!-- odoo-automation:port-check=")
 # feedback that asks for nothing: approvals, thanks, "tested on runboat", emoji; with @mentions,
 # links, quotes and punctuation removed, every word must be one of these
 POSITIVE_WORDS = {"lgtm", "+1", "thanks", "thank", "you", "thx", "ty", "approved", "approve", "approving", "looks",
@@ -1334,6 +1353,20 @@ def gh_login():
     return (gh_try(["api", "user", "--jq", ".login"])[0] or "").strip().lower() or None
 
 
+def pr_info(url, me=None):
+    """A PR's state (`open`, `closed`, `merged` or `unreadable`), author, base, merge time and
+    merge commit."""
+    owner, repo, _, number = url.split("/")[-4:]
+    out, _ = gh_try(["api", f"repos/{owner}/{repo}/pulls/{number}"])
+    if out is None:
+        return {"state": "unreadable"}
+    pr = json.loads(out)
+    author = ((pr.get("user") or {}).get("login") or "").lower()
+    return {"state": "merged" if pr.get("merged") else pr.get("state"), "author": author,
+            "mine": bool(me) and author == me, "base": (pr.get("base") or {}).get("ref"),
+            "merged_at": pr.get("merged_at"), "merge_commit": pr.get("merge_commit_sha") if pr.get("merged") else None}
+
+
 def pr_feedback(url, since, bots, me):
     """Feedback of people (not bots, not the automation's own account) on a PR after `since`:
     conversation comments, submitted reviews and review comments, each with its `class`
@@ -1342,13 +1375,9 @@ def pr_feedback(url, since, bots, me):
     to the tracker."""
     owner, repo, _, number = url.split("/")[-4:]
     base = f"repos/{owner}/{repo}"
-    out, _ = gh_try(["api", f"{base}/pulls/{number}"])
-    if out is None:
-        return [], {"state": "unreadable"}
-    pr = json.loads(out)
-    author = ((pr.get("user") or {}).get("login") or "").lower()
-    info = {"state": "merged" if pr.get("merged") else pr.get("state"), "author": author,
-            "mine": bool(me) and author == me, "base": (pr.get("base") or {}).get("ref"), "merged_at": pr.get("merged_at")}
+    info = pr_info(url, me)
+    if info["state"] == "unreadable":
+        return [], info
     found = []
     sources = (("comment", f"{base}/issues/{number}/comments?since={since}", "created_at"),
                ("review", f"{base}/pulls/{number}/reviews", "submitted_at"),
@@ -1463,6 +1492,181 @@ def cmd_tracker_watch(args):
         sys.exit(f"issue #{only} is not in Waiting, or not of this runner's version")
     print(json.dumps({"version": runner_version(t, args.version) if args.version else None, "dry_run": args.dry_run,
                       "port_versions": t["port_versions"], "checked": checked}, indent=2))
+
+
+# ----------------------------------------------------------------- review topics deferred until merge
+def deferred_topics(comments):
+    """Review topics recorded with tracker-defer on an issue: (pending, done keys). A topic is
+    pending until a deferred-done marker records its outcome."""
+    topics, done = {}, set()
+    for c in comments or []:
+        body = c.get("body") or ""
+        for m in DEFER_DATA_RE.finditer(body):
+            try:
+                items = json.loads(m.group(1))
+            except ValueError:
+                continue
+            for topic in items if isinstance(items, list) else []:
+                if isinstance(topic, dict) and topic.get("key"):
+                    topics.setdefault(topic["key"], topic)
+        done |= {m.group(1) for m in DEFER_DONE_RE.finditer(body)}
+    return [topic for key, topic in topics.items() if key not in done], done
+
+
+def marker_json(data):
+    """JSON for an HTML comment marker: `--` (which could end the comment) escaped."""
+    return json.dumps(data, separators=(",", ":")).replace("--", "\\u002d\\u002d")
+
+
+def topic_line(topic):
+    extra = ", ".join(x for x in (topic.get("severity"), topic.get("origin")) if x)
+    line = f"- {topic['title']}" + (f" ({extra})" if extra else "")
+    if topic.get("summary"):
+        line += f": {topic['summary']}"
+    if topic.get("discussion"):
+        line += f" (discussed at {topic['discussion']})"
+    return line
+
+
+def topic_done_line(topic, outcome, ref=None, note=None):
+    text = {"solved": "solved by the merged pull request",
+            "issue": "not solved by the pull request: tracked as",
+            "closed": "the pull request was closed without merge: no issue created",
+            "dropped": "no longer needs work: no issue created"}[outcome]
+    return f"- {topic['title']}: {text}" + (f" {ref}" if ref else "") + (f". {note}" if note else "")
+
+
+def topic_comment(t, n, marks, intro, lines):
+    body = DEFER_MARK + "\n" + "".join(marks) + intro + "\n\n" + "\n".join(lines)
+    return gh_run(["issue", "comment", str(n), "--repo", t["github"], "--body-file", "-"], body).strip()
+
+
+def label_name(issue, wanted):
+    """The issue's label spelled `wanted` (any case), or None."""
+    return next((l["name"] for l in issue.get("labels") or [] if l["name"].lower() == wanted), None)
+
+
+def cmd_tracker_defer(args):
+    """Review topics already under discussion on a PR do not become issues at once: the review
+    records them on its own tracker issue (--topics-file, a JSON array of topics) and the issue
+    is labelled todo:deferred. Once the PR is merged, tracker-deferred hands them to the
+    orchestrator, which checks each and records the outcome here (--done-file, a JSON array of
+    {key, outcome: solved|issue|closed|dropped, ref, note}); the label goes when no topic is
+    left. A topic key already recorded on the issue is skipped."""
+    if bool(args.topics_file) == bool(args.done_file):
+        sys.exit("give --topics-file or --done-file")
+    try:
+        entries = json.loads(read(args.topics_file or args.done_file))
+    except ValueError as exc:
+        sys.exit(f"not JSON: {exc}")
+    if not isinstance(entries, list) or not all(isinstance(e, dict) and str(e.get("key") or "").strip() for e in entries):
+        sys.exit("the file holds a JSON array of objects, each with a key")
+    t = load_tracker(args)
+    n = issue_number(args.issue)
+    issue = json.loads(gh_run(["issue", "view", str(n), "--repo", t["github"], "--json", "comments,labels"]))
+    pending, done = deferred_topics(issue.get("comments"))
+    by_key = {topic["key"]: topic for topic in pending}
+    label = label_name(issue, DEFERRED_LABEL)
+    result = {"issue": n}
+    if args.topics_file:
+        new, skipped = [], []
+        for e in entries:
+            key = str(e["key"]).strip()
+            if re.search(r"\s", key) or not e.get("title") or not e.get("pr"):
+                sys.exit(f"topic {key!r}: needs a key without spaces, a title and the pr")
+            if e.get("origin") and e["origin"] not in REVIEW_ORIGINS:
+                sys.exit(f"topic {key!r}: origin is one of {', '.join(REVIEW_ORIGINS)}")
+            if key in by_key or key in done or key in {x["key"] for x in new}:
+                skipped.append(key)
+                continue
+            topic = {k: str(e[k]).strip() for k in DEFER_FIELDS if e.get(k)}
+            topic["key"], topic["pr"] = key, pr_url(topic["pr"])
+            new.append(topic)
+        result.update(deferred=[x["key"] for x in new], skipped=skipped)
+        if new:
+            prs = ", ".join(dict.fromkeys(x["pr"] for x in new))
+            result["comment"] = topic_comment(
+                t, n, [f"<!-- odoo-automation:deferred-data={marker_json(new)} -->\n"],
+                f"Topics already under discussion on {prs}: no issues for them yet. Once the pull request is "
+                "merged, the orchestrator checks each topic against the merged code and creates an issue for "
+                "every topic it did not solve.", [topic_line(x) for x in new])
+            if not label:
+                names, _ = ensure_labels(t, [DEFERRED_LABEL])
+                gh_run(["issue", "edit", str(n), "--repo", t["github"], "--add-label", names[0]])
+                result["label_added"] = names[0]
+    else:
+        marks, lines, recorded, unknown = [], [], [], []
+        for e in entries:
+            key = str(e["key"]).strip()
+            topic = by_key.pop(key, None)
+            if topic is None:
+                unknown.append(key)
+                continue
+            outcome = e.get("outcome")
+            if outcome not in DEFER_OUTCOMES:
+                sys.exit(f"topic {key!r}: outcome is one of {', '.join(DEFER_OUTCOMES)}")
+            if outcome == "issue" and not e.get("ref"):
+                sys.exit(f"topic {key!r}: outcome issue needs the ref of the issue created")
+            marks.append(f"<!-- odoo-automation:deferred-done={key} -->\n")
+            lines.append(topic_done_line(topic, outcome, e.get("ref"), e.get("note")))
+            recorded.append(key)
+        result.update(recorded=recorded, unknown=unknown, pending=list(by_key))
+        if recorded:
+            result["comment"] = topic_comment(t, n, marks, "Deferred review topics checked after the merge:", lines)
+        if not by_key and label:
+            gh_run(["issue", "edit", str(n), "--repo", t["github"], "--remove-label", label])
+            result["label_removed"] = label
+    print(json.dumps(result, indent=2))
+
+
+def cmd_tracker_deferred(args):
+    """For a runner: the tracker issues labelled todo:deferred of its version, open or closed and
+    in any stage except a parked one (Backlog, Out of Scope), with their pending review topics by
+    the state of the topic's PR. `check`: the PR is merged; the orchestrator decides whether it
+    solved the topic and records the outcome with tracker-defer --done-file. `closed`: the PR was
+    closed without merge; recorded here at once (no issue; the comment lists the topics for a
+    human). `waiting`: the PR is still open (or unreadable). The label goes when nothing is
+    pending."""
+    t = load_tracker(args)
+    project = get_project(t, required=False)
+    items = {i["number"]: i for i in project_items(project, t) if i["type"] == "Issue"} if project else {}
+    issues = json.loads(gh_run(["issue", "list", "--repo", t["github"], "--state", "all", "--limit", "1000",
+                                "--label", DEFERRED_LABEL, "--json", "number,title,body,comments,labels,state"]))
+    states, out, parked = {}, [], []
+    for issue in issues:
+        version = issue_version(issue.get("body"), t["versions"])
+        if not runner_takes(args, t, version):
+            continue
+        item = items.get(issue["number"])
+        if item and item["stage"] is None and item["stage_name"]:
+            parked.append({"number": issue["number"], "status": item["stage_name"]})
+            continue
+        pending, _ = deferred_topics(issue.get("comments"))
+        groups = {"check": [], "closed": [], "waiting": []}
+        for topic in pending:
+            if topic["pr"] not in states:
+                states[topic["pr"]] = pr_info(topic["pr"])
+            info = states[topic["pr"]]
+            group = "check" if info["state"] == "merged" else "closed" if info["state"] == "closed" else "waiting"
+            groups[group].append(dict(topic, pr_state=info["state"], merged_at=info.get("merged_at"),
+                                      merge_commit=info.get("merge_commit"), base=info.get("base")))
+        entry = {"number": issue["number"], "title": issue["title"], "state": issue["state"],
+                 "stage": item["stage"] if item else None, "version": version, "check": groups["check"],
+                 "closed": [x["key"] for x in groups["closed"]], "waiting": [x["key"] for x in groups["waiting"]]}
+        if not args.dry_run:
+            if groups["closed"]:
+                entry["comment"] = topic_comment(
+                    t, issue["number"], [f"<!-- odoo-automation:deferred-done={x['key']} -->\n" for x in groups["closed"]],
+                    "Deferred review topics whose pull request was closed without merge: no issues created. Create "
+                    "one by hand when a topic still needs work.",
+                    [topic_done_line(x, "closed") for x in groups["closed"]])
+            label = label_name(issue, DEFERRED_LABEL)
+            if label and not groups["check"] and not groups["waiting"]:
+                gh_run(["issue", "edit", str(issue["number"]), "--repo", t["github"], "--remove-label", label])
+                entry["label_removed"] = label
+        out.append(entry)
+    print(json.dumps({"version": runner_version(t, args.version) if args.version else None, "dry_run": args.dry_run,
+                      "issues": out, "parked": parked}, indent=2))
 
 
 # ----------------------------------------------------------------- port check of merged PRs
@@ -2179,6 +2383,13 @@ def main():
     p.add_argument("--decide", choices=["move", "wait"],
                    help="with --issue: the orchestrator's decision on its `judge` feedback (move: needs action)")
     p.add_argument("--note", help="with --decide: one line, in the orchestrator's own words, why")
+    p = tracker("tracker-defer", cmd_tracker_defer); p.add_argument("--issue", required=True)
+    p.add_argument("--topics-file", help="JSON array of review topics under discussion on a PR: "
+                                         "key, title, pr, summary, discussion, version, module, repo, github, origin, severity, label")
+    p.add_argument("--done-file", help="JSON array of checked topics: key, outcome (solved|issue|closed|dropped), ref, note")
+    p = tracker("tracker-deferred", cmd_tracker_deferred); p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--version", help="the runner's Odoo version: only its issues are checked")
+    p.add_argument("--triage", action="store_true", help="with --version: also issues without a version")
     p = tracker("port-candidates", cmd_port_candidates)
     p.add_argument("--days", type=int, default=7,
                    help="window before the grace period, extended back to the job's last start")

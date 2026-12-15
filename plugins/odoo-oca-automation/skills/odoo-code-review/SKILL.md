@@ -134,7 +134,8 @@ manifest of the last oca-port history commit in the PR (9.7 step 1). A finding t
 same way on that version (wrong `@api.depends`,
 missing company filter, missing access rule, a test that asserts nothing) is **not** commented
 on in the migration PR. It becomes a tracker issue in New for a fix on the source version (pr-review-frame 9.7),
-which a human queues for the orchestrator when it is worth fixing.
+which a human queues for the orchestrator when it is worth fixing. A finding the PR's
+discussion already raises gets no issue yet: it is deferred until the merge (frame 9.9).
 The review keeps only what the migration introduced or what is wrong on the new version alone;
 the items of 3a always belong there.
 
@@ -193,6 +194,10 @@ the automation could do (for example "tests missing": offer `task="add tests for
 For a `[MIG]` PR with source-version issues, name the tracker issues created
 (`odoo-task-core/references/pr-review-frame.md` 9.7 steps 4 and 5) in the final message; fix PRs
 are opened later, from the queue, after a human approved them.
+
+Issues for work the PR does not do follow frame 9.9: a new finding becomes an issue right
+away; a topic already under discussion on the PR is recorded as deferred and becomes an issue
+only if the merged PR leaves it open.
 
 ## 6. Hand-off to the security review
 

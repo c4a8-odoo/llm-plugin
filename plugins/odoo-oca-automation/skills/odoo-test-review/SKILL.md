@@ -100,7 +100,8 @@ checklist would then call synthetic.
 5. **`[MIG]`**: section 7 of the checklist, then sort with frame 9.7: a test finding that was
    already true on the source version (a synthetic test, a missing flow test, an old demo
    reference that still works there) becomes a tracker issue with `--origin test-review` and
-   `--label tests`, not a comment. Demo data references are migration findings: they only
+   `--label tests`, not a comment (deferred until the merge instead when the PR's discussion
+   already raises it, frame 9.9). Demo data references are migration findings: they only
    break on 19.0.
 6. **Nits** (section 9) only on lines the PR adds, and at most a few; one comment can say
    "same below".
@@ -164,7 +165,8 @@ or company repository, offer `odoo-module-improvement` with `task="add regressio
 offer `odoo-code-review` and `odoo-pr-review` when they did not run in the same session.
 
 For a `[MIG]` PR with source-version test issues, name the tracker issues created
-(frame 9.7 steps 4 and 5) in the final message.
+(frame 9.7 steps 4 and 5) in the final message, and the topics deferred until the merge
+(frame 9.9).
 
 ## 6. Hand-off to the security review
 
