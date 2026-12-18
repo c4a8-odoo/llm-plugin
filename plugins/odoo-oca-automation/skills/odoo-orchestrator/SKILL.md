@@ -362,8 +362,9 @@ runs) and `last_run`.
      review, and writes its own log in the same `pr-<n>` folder.
   4. Then always run `odoo-test-review` with the same `args`, `tracker_issue=...` and feedback,
      in its own fresh subagent; there is no gate between the code review and the test review.
-     It merges `<stamp>_code-review-comments.json` into one GitHub review (draft or full per the
-     block's mode), runs the one security review of the head, and writes its own log in the
+     It merges `<stamp>_code-review-comments.json` and the findings of the one security review
+     of the head, which runs before the review is delivered (frame 9.6), into one GitHub review
+     (draft or full per the block's mode), and writes its own log in the
      same `pr-<n>` folder. Only then does the issue go to Human Review.
   5. Structure not ok (a `blocker`, or the verdict `blocked`): no code review and no test
      review. The PR review has already delivered its review itself and run the security review
@@ -381,12 +382,12 @@ runs) and `last_run`.
   review: tell it no code review follows, and it delivers its review and runs the security
   review itself. A `feedback` comment that asks to leave the tests out ("no test review")
   ends the chain after the code review: tell the code review no test review follows, and it
-  posts the review and runs the security review itself.
+  runs the security review and posts the review itself.
   If the test review fails or ends `blocked`, the stored comments must still reach GitHub:
-  post `<stamp>_code-review-comments.json` yourself, with the code review's TL;DR part 2 as
+  run the security review, add the findings the PR introduced (frame 9.6), then post
+  `<stamp>_code-review-comments.json` yourself, with the code review's TL;DR part 2 as
   the body, per the block's mode (odoo-task-core `references/github-recipes.md`, "Combined
-  runs"), run the security review, and say in the report that the test review did not
-  complete.
+  runs"), and say in the report that the test review did not complete.
 - **Full review after every implementation.** When the block's skill writes code
   (`odoo-module-improvement`, `odoo-module-migration`, `odoo-commit-porting`) and the run ended
   with commits on a PR (status `drafted` or `completed`, a PR URL in its log, new or an

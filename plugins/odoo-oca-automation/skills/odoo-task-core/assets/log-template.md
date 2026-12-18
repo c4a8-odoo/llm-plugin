@@ -11,6 +11,7 @@
 | started | {{started}} |
 | finished | {{finished}} |
 | status | {{status}} |
+| model | {{model}} |
 | arguments | {{arguments}} |
 
 ## Context

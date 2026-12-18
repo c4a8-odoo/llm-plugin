@@ -50,10 +50,10 @@ In Claude Code:
 | `odoo-module-migration` | Migrates a module to the next Odoo version following the OCA `[MIG]` process. |
 | `odoo-commit-porting` | Forward-/backports commits or merged PRs between version branches (with `oca-port`, required); without `commits` it discovers unported work. |
 | `odoo-module-improvement` | Fix, feature, tests, docs, performance, CI or hardening change on an existing module, with commit tag and bump-size recommendation. |
-| `odoo-security-review` | Local-only security analysis of a module; runs last in every task. Never posts to GitHub. |
+| `odoo-security-review` | Local-only security analysis of a module; runs last in every task (in a PR review just before the review is posted, which carries the introduced findings as comments). Never posts to GitHub itself. |
 
 A plain "review this PR" runs `odoo-pr-review` first, then `odoo-code-review` on
-the same head SHA, with a single security review at the end. A request about the
+the same head SHA, with a single security review before the one review is posted. A request about the
 tests runs `odoo-test-review` alone; a full review that includes the tests adds
 it as the last skill, which then posts the one combined review. The
 orchestrator's review chain always includes it: PR review, then (when the
@@ -188,6 +188,9 @@ Human Review ──human: no more work──▶ Done
   its topics are listed on the issue for a human.
 - Security findings become issues labelled `security` only when the tracker
   repository is private or internal; with a public tracker they stay local.
+  In a PR review, a finding the PR introduces is a comment of the review
+  (worded safely), not an issue; a finding the PR did not cause becomes an
+  issue unless one exists already (for a `[MIG]` PR, on the source version).
 
 ### Workspaces
 

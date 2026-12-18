@@ -16,7 +16,9 @@ only what is specific to them. If you are running a task skill, do the steps bel
 2. Check the inputs (section 4). A missing required input means: ask once, or stop as `blocked`.
 3. Initialise the task log (section 5) before doing any real work, so a crash still leaves a trace.
 4. Do the work the task skill describes, respecting the mode.
-5. Run the `odoo-security-review` skill on the module (section 7). Always, in every mode.
+5. Run the `odoo-security-review` skill on the module (section 7). Always, in every mode. In
+   a PR review it runs before the review is delivered, so its introduced findings become
+   review comments (`references/pr-review-frame.md` 9.6).
 6. Finish the log: status, summary, links, follow-ups.
 
 ## 2. Arguments
@@ -228,7 +230,10 @@ Task skills use the tracker in two ways:
 
 Security findings go to the tracker only when its repository is private or internal, as issues
 labelled `tracker.security_label` (default `security`), created by `odoo-security-review` with
-`tracker-create --security`, which refuses a public repository (section 7).
+`tracker-create --security`, which refuses a public repository (section 7). A PR review files
+the pre-existing findings (for a `[MIG]` PR on the source version) unless they are tracked
+already; findings a reviewed PR introduces are review comments instead
+(`references/pr-review-frame.md` 9.6).
 
 ## 3. Modes
 
@@ -286,10 +291,12 @@ folder this file is in (`.claude/skills/odoo-task-core`, `.github/skills/odoo-ta
 Use `python3` where `python` is not Python 3.
 
 ```bash
-AUTOMATION log-init --version 19.0 --repo partner-contact --github OCA/partner-contact --module partner_firstname --pr pr-1234 --task code-review --mode draft --title "Review of OCA/partner-contact#1234" --arguments "mode=draft version=19.0 repo=partner-contact pr=1234"
+AUTOMATION log-init --version 19.0 --repo partner-contact --github OCA/partner-contact --module partner_firstname --pr pr-1234 --task code-review --mode draft --title "Review of OCA/partner-contact#1234" --arguments "mode=draft version=19.0 repo=partner-contact pr=1234" --model "Claude Opus 5.5 (thinking: high)"
 ```
 
-It prints the path. Pass `--log-root`, `--security-root` and `--work-root`
+It prints the path. `--model` fills the log's `model` row with the model and thinking level the
+run uses, as the session states them about itself; a level it does not state is `unknown`,
+never guessed (`references/pr-review-frame.md` 9.3, "Model line"). Pass `--log-root`, `--security-root` and `--work-root`
 before the command when the caller set those roots. Fill in the template sections (see `assets/log-template.md`) as you go:
 **Context**, **Actions**, **Outcome**, **Security review**, **Blocked / needs human**, **Follow-ups**.
 Close it with `log-finish --path <path> --status <status>`. Status values: `planned`, `drafted`,
@@ -500,8 +507,8 @@ by a person using the same account in the GitHub UI. Recipes: `references/github
    - when no comment is left and the body asks for nothing that is still open, delete the
      whole pending review;
    - when comments remain and the body is an automation review summary (it equals the `body`
-     of a `<stamp>_<task>-review.json` in the PR's log folder, frame 9.4), update the body to
-     list only the remaining findings;
+     of a `<stamp>_<task>-review.json` in the PR's log folder, frame 9.4), update its comment
+     counts and its findings without a diff line to what remains, and keep its model line;
    - leave a body written by a person as it is.
    Deleting or editing our own pending review is not public, so `public-check` does not apply.
    `plan` mode deletes nothing: the plan lists which comments it would resolve and which it
@@ -569,8 +576,12 @@ Every task ends with the `odoo-security-review` skill on the module as it exists
 changes (or, for a PR review, the PR head). It writes `<timestamp>_security-review.md` next to
 the task log and records medium-or-higher findings under
 `security/<odoo_version>/<repo>/<module>/`; with a private or internal tracker repository it
-also files them there as issues labelled `security` (section 2b). Beyond that the security review
-is local: never post it, quote it in PR bodies or review comments, or push it. In the task log, the **Security review**
+also files them there as issues labelled `security` (section 2b). In a PR review it files only
+the pre-existing findings, each unless an issue for it exists already (for a `[MIG]` PR those
+the source version already has, filed for the source version); the findings the reviewed PR
+introduces go into the review as comments, worded safely, and get no issue
+(`references/pr-review-frame.md` 9.6). Beyond that the security review is local: never post
+the report or a finding file, quote them in PR bodies or review comments, or push them. In the task log, the **Security review**
 section holds only the counts per severity and the file name.
 
 One PR head gets one security review: when `odoo-pr-review`, `odoo-code-review` and

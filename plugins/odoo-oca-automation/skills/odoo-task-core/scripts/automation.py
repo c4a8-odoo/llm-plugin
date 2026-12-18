@@ -8,6 +8,8 @@ one repository as well as in a workspace that holds many repositories as git sub
 example a dev volume with odoo/, enterprise/ and an addons superproject).
 
   log-init    --version V --repo R --module M --pr P --task T --mode MODE [--github OWNER/REPO] [--title ..] [--arguments ..]
+              [--model "Claude Opus 5.5 (thinking: high)"]: model and thinking level of the run
+              (row `model` of the log, "unknown" when not given)
               also keeps the log, security, tasks and work roots out of `git status` of the
               repository that contains them (see `exclude`)
   log-finish  --path FILE --status STATUS
@@ -2229,7 +2231,7 @@ def cmd_log_init(args):
         "title": title, "task": args.task, "mode": args.mode, "version": args.version, "repo": args.repo,
         "github": args.github or f"OCA/{args.repo}", "module": args.module, "pr": pr,
         "started": now.strftime("%Y-%m-%d %H:%M"), "finished": "{{finished}}", "status": "running",
-        "arguments": args.arguments or "-",
+        "arguments": args.arguments or "-", "model": args.model or "unknown",
     }
     for key, value in mapping.items():
         text = text.replace("{{" + key + "}}", str(value))
@@ -2308,6 +2310,7 @@ def main():
 
     p = sub.add_parser("log-init"); common(p, "version", "repo", "module", "pr", "task", "mode")
     p.add_argument("--github"); p.add_argument("--title"); p.add_argument("--arguments")
+    p.add_argument("--model")
     p.set_defaults(func=cmd_log_init)
     p = sub.add_parser("log-finish"); common(p, "path", "status"); p.set_defaults(func=cmd_log_finish)
     p = sub.add_parser("log-move"); common(p, "version", "repo", "module", "from-pr", "to-pr"); p.set_defaults(func=cmd_log_move)

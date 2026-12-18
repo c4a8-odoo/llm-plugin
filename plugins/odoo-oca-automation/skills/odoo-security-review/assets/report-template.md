@@ -34,6 +34,8 @@ external dependencies. One line each.
 - What: one or two sentences, attacker and effect.
 - Fix: concrete change.
 - Recorded: yes (file name) / no (below threshold) / duplicate of existing finding <file>
+- In review: yes (prefix and comment text handed to the PR review) / no
+- Tracker issue: <URL> (created / existing) / none (PR review: introduced; below threshold; or no private tracker)
 
 ## Checked and clean
 

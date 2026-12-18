@@ -123,7 +123,8 @@ Follow the TL;DR format from `odoo-task-core` section 9. Part 1 opens with `**Te
 (ready / needs changes / needs discussion / blocked), says in one sentence what the tests of the
 PR cover, whether that protects the change, and whether the proof was run and with what
 result. Then only what needs attention. Part 2 is the review body to post, under the same rules
-(no opening thanks, no list of what is fine; task-core 9.3).
+(no opening thanks, no list of what is fine, inline findings counted and not repeated, model
+line last; task-core 9.3).
 
 ```markdown
 ## TL;DR
@@ -135,12 +136,12 @@ Needs attention: replace the five methods by one step in `test_task_create_flow`
 uses demo partner `base.res_partner_2`, which does not exist on 19.0 CI.
 
 **Suggested review response:**
-> Needs changes.
-> blocker: the new tests pass without the fix, so they do not prove it; please reproduce #123
-> through the task form, extending `test_task_create_flow` (see inline comment).
-> blocker: `base.res_partner_2` is demo data, not loaded on 19.0; create the partner in the test.
-> should: please remove the four other methods, they call internal helpers and add CI time only.
+> Needs changes. Inline comments: 2 blockers, 1 should.
+> Reviewed with Claude Opus 5.5 (thinking: high).
 ```
+
+All three findings sit on lines of the new test file, so the body is the verdict, the counts
+and the model line.
 
 ## 5. Deliver
 
@@ -156,9 +157,10 @@ posts the one review. In a self-review of the automation's own PR (frame 9.8) it
   `odoo-pr-review` and `odoo-code-review` (frame 9.5). They store their comments as
   `<stamp>_pr-review-comments.json` and `<stamp>_code-review-comments.json` instead of posting;
   merge both into your payload (`github-recipes.md`, "Combined runs"), write the combined body
-  (the code review's status line, functional blockers, structural blockers, test blockers, bump
-  size), and create or submit the one review. The verdict is "needs changes" when any skill
-  found a blocker. The security review runs once, after you.
+  (verdict with the inline comments of all skills counted by severity, the findings without a
+  diff line of every skill, bump size, model line), and create or submit the one review. The verdict is "needs changes" when any skill
+  found a blocker. The security review runs once, in you, before you create or submit the
+  review: its introduced findings are comments of that review (section 6).
 
 **Follow-ups**: when a regression test is missing and the automation can write it in an own
 or company repository, offer `odoo-module-improvement` with `task="add regression test for ..."`;
@@ -170,7 +172,10 @@ For a `[MIG]` PR with source-version test issues, name the tracker issues create
 
 ## 6. Hand-off to the security review
 
-Per `odoo-task-core` section 9 (frame 9.6). Tests seldom carry security findings, but test
+Per `odoo-task-core` section 9 (frame 9.6): when you post, run the security review before you
+deliver; findings the PR introduced become comments of your review (no issue), and
+pre-existing findings become `security` issues unless already tracked (for a `[MIG]` PR on
+the source version). Tests seldom carry security findings, but test
 code that disables access checks for the whole module (a `sudo()` or a `test_enable` guard in
 the module's runtime code that also applies outside tests) is in the security review's scope:
 pass the guarded methods along with the diff.

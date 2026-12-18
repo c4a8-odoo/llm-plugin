@@ -145,7 +145,8 @@ gh api graphql -f query='mutation($id:ID!){deletePullRequestReviewComment(input:
 # every comment resolved and nothing open in the body: delete the whole pending review
 gh api --method DELETE repos/OWNER/REPO/pulls/N/reviews/REVIEW_ID
 
-# comments remain and the body is an automation summary: rewrite it to the remaining findings
+# comments remain and the body is an automation summary: rewrite its counts and its findings
+# without a diff line to what remains; keep the model line
 gh api --method PUT repos/OWNER/REPO/pulls/N/reviews/REVIEW_ID -f body="Needs changes. ..."
 ```
 
@@ -160,11 +161,10 @@ only a review whose state is `PENDING`.
 - Prefix the severity the maintainers should feel: `blocker:`, `should:`, `nit:`.
 - Do not comment on formatting pre-commit enforces, and do not repeat an existing comment; reply
   to it instead if you add information.
-- The summary body states the overall verdict and what remains to be done, in three to six lines
-  (for PR reviews it is the TL;DR part 2 from `odoo-pr-review` / `odoo-code-review` /
-  `odoo-test-review`, see
-  `pr-review-frame.md`). Anything tied to a file and line is an inline comment, not a summary
-  paragraph.
+- The summary body states the overall verdict, counts the inline comments by severity, and ends
+  with the model line, in two to six lines (for PR reviews it is the TL;DR part 2 from
+  `odoo-pr-review` / `odoo-code-review` / `odoo-test-review`, see `pr-review-frame.md` 9.3).
+  Anything tied to a file and line is an inline comment and is not repeated in the summary.
 - Findings without a line in the diff (commit messages, missing CI job, PR body) go into the
   summary body as one short list, not as inline comments on an arbitrary line.
 
@@ -183,14 +183,17 @@ gh api --method POST repos/OWNER/REPO/pulls/N/reviews --input merged.json -f eve
 ```
 
 The stored file is the bare JSON array of comment objects (`path`, `line`, `side`, `body`),
-nothing else. The body of the merged review is the combined TL;DR part 2: the code review's
-status line, the structural blockers, the bump size.
+nothing else. The body of the merged review is the combined TL;DR part 2: the verdict with the
+comments of both skills counted by severity, the findings without a diff line, the bump size,
+the model line.
 
 When `odoo-test-review` runs as well, it is the last skill (`pr-review-frame.md` 9.5, "With
 the test review"): the code review stores the merged array as
 `<stamp>_code-review-comments.json` instead of posting, and the test review merges that file
 into its own payload the same way (`--slurpfile prev "$LOG/<stamp>_code-review-comments.json"
-'.comments += $prev[0]'`) before creating or submitting the one review. Its body adds the test
-blockers after the structural ones.
+'.comments += $prev[0]'`) before creating or submitting the one review. Its body counts the
+comments of all three skills and adds its own findings without a diff line after the others.
 - Never include anything from the local security review beyond what is directly visible in the
   diff and safe to state publicly (for example "missing access rule" is fine; an exploit path is not).
+  The comments the security review hands back for findings the PR introduced (`pr-review-frame.md`
+  9.6) are already worded that way: add them to the payload as they are.

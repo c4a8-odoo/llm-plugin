@@ -153,7 +153,8 @@ Follow the TL;DR format from `odoo-task-core` section 9. Part 1 opens with `**St
 one sentence, whether that is a good idea for the module and the OCA repo, and the recommended
 merge bump. Then only what needs attention: blockers, open questions, risks, missing tests.
 Do **not** list what passed. Part 2 is the review body to post, under the same rules (no
-opening thanks, no list of what is fine; task-core 9.3). For a `[MIG]` PR both parts
+opening thanks, no list of what is fine, inline findings counted and not repeated, model line
+last; task-core 9.3). For a `[MIG]` PR both parts
 carry migration findings only; the source-version tasks get the single count line of task-core
 9.3 in part 1 and are never in part 2.
 
@@ -167,20 +168,23 @@ Needs attention: no regression test for the reported case; `sudo()` on line 42 i
 `project_task_stage_mgmt` overrides the same default and will now lose.
 
 **Suggested review response:**
-> Needs changes.
-> blocker: please add a test reproducing #123 before merge.
-> blocker: `sudo()` in `_compute_stage_id` is not needed, see inline comment.
-> should: `project_task_stage_mgmt` sets the same default; see inline comment for a way to let
-> both coexist.
+> Needs changes. Inline comments: 1 blocker, 1 should.
+> blocker: no test reproduces #123; please add one before merge.
 > Suggested merge: `ocabot merge patch`.
+> Reviewed with Claude Opus 5.5 (thinking: high).
 ```
+
+The `sudo()` blocker and the `project_task_stage_mgmt` remark are inline comments, so the body
+only counts them; the missing test has no line in the diff, so it is written out.
 
 ## 5. Deliver
 
 Per mode exactly as `odoo-task-core` section 9 describes. In a combined run (after
 `odoo-pr-review` on the same PR) merge the stored `<stamp>_pr-review-comments.json` into your
-review payload and write the combined body: your status line first, then the structural
-blockers from the PR review, then the bump size. The verdict is "needs changes"
+review payload, run the security review and add its introduced findings (section 6), and
+write the combined body: the verdict with the inline comments of both skills (security
+comments included) counted by severity, the findings without a diff line of both, the bump
+size, the model line. The verdict is "needs changes"
 when either skill found a blocker. When `odoo-test-review` follows on the same head, do not
 post: store the merged comments as `<stamp>_code-review-comments.json` and leave the review
 and the security review to it (`odoo-task-core/references/pr-review-frame.md` 9.5, "With the
@@ -201,7 +205,20 @@ only if the merged PR leaves it open.
 
 ## 6. Hand-off to the security review
 
-Pass the PR head path, the diff, and the list of files changed. Findings marked `introduced`
-at or above `block_full_on_severity` must appear in the review as blockers, phrased safely (see
-security skill section "What to say to the maintainers"). Pre-existing findings are not part
-of the public review unless the PR touches the same lines.
+Per `odoo-task-core/references/pr-review-frame.md` 9.6. When you are the skill that posts, run
+the security review **before** you deliver, then:
+
+- add every security finding the PR introduced as a comment of your review, with the prefix
+  and safe wording the security review hands back (`blocker:` at or above
+  `block_full_on_severity`, `should:` below), and count it in the verdict. No tracker issue
+  for it;
+- in a `[MIG]` PR, leave pre-existing findings out of the review: the security review files
+  those the source version already has as `security` issues for the source version (count
+  them in TL;DR part 1, 9.3);
+- in any other PR (`[IMP]`, `[FIX]`, ...), leave pre-existing findings out too, unless the PR
+  changes the same lines (then also a `should:` comment): the security review files each as
+  a `security` issue for the target version, unless an open issue for it exists already
+  (count them in TL;DR part 1, frame 9.6).
+
+Pass the PR head path, the diff, the list of files changed and, for a `[MIG]` PR, the source
+version and `<SOURCE>` remote of section 3b.

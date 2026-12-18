@@ -184,8 +184,9 @@ with the other structural findings.
 Follow the TL;DR format from `odoo-task-core` section 9. Part 1 opens with `**Structure:**`
 (ready / needs changes / blocked), one sentence on the shape of the PR (class, number of
 commits, what moves), the recommended merge bump, then only what needs attention. Part 2 is the
-review body to post: verdict, blockers in one line each, commit message expectations if any,
-bump size. No opening thanks and no list of what is fine (task-core 9.3).
+review body to post: verdict with the inline comments counted by severity, the findings without
+a diff line (commit messages, PR title, CI, the squash list), bump size, model line. Inline
+findings are not repeated there; no opening thanks and no list of what is fine (task-core 9.3).
 
 ```markdown
 ## TL;DR
@@ -196,12 +197,14 @@ Needs attention: test job fails in `test_project_task_default_stage` (introduced
 manifest version bumped by hand; commit title tagged `[IMP]` for a bug fix.
 
 **Suggested review response:**
-> Needs changes before a functional review:
+> Needs changes before a functional review. Inline comments: 1 should.
 > blocker: the test job is red (`test_default_stage_on_create`), see the checks tab.
-> should: please revert the manifest version bump, the bot does it at merge; and retag the
-> commit `[FIX] project_task_default_stage: ...` since it fixes #123.
+> should: please retag the commit `[FIX] project_task_default_stage: ...`, it fixes #123.
 > Suggested merge: `ocabot merge patch`.
+> Reviewed with Claude Opus 5.5 (thinking: high).
 ```
+
+The manifest bump is an inline comment on the `version` line, so the body only counts it.
 
 ## 4. Deliver
 
@@ -229,5 +232,9 @@ TL;DR part 2 is the fix list. Pending CI checks are not a finding there.
 
 ## 5. Hand-off to the security review
 
-Per `odoo-task-core` section 9. In a combined run the security review runs once, after the
-code review; your log's **Security review** section then names that report.
+Per `odoo-task-core` section 9 (frame 9.6). In a combined run the security review runs once,
+in the skill that posts, before it delivers; your log's **Security review** section then names
+that report. When you post yourself (standalone, or the gate stopped on structural blockers),
+run it before you deliver and add the findings the PR introduced as comments of your review
+(no issue); pre-existing findings become `security` issues unless already tracked (for a
+`[MIG]` PR on the source version), not review comments.

@@ -26,9 +26,10 @@ are referenced from the skills as "task-core section 9".
 
 Each finding becomes one inline comment with a severity prefix (`blocker:`, `should:`, `nit:`),
 the consequence, and the fix, as a ```suggestion block when a one-liner does it. Detail lives in
-those inline comments, anchored to the changed lines; the summary body is the TL;DR part 2 (9.3).
-Findings without a line in the diff (commit messages, a missing CI job, the PR body) go into the
-summary body as one short list. Write for the author, who is usually a volunteer.
+those inline comments, anchored to the changed lines; the summary body is the TL;DR part 2 (9.3)
+and never repeats them. Findings without a line in the diff (commit messages, a missing CI job,
+the PR body) go into the summary body as one short list. Write for the author, who is usually a
+volunteer.
 
 **Temporary dependencies on unmerged PRs are not findings.** A PR that needs another PR not yet
 merged pulls it in temporarily, usually as a `test-requirements.txt` line pointing at
@@ -58,15 +59,38 @@ changes / needs discussion / blocked), one sentence on what the PR does, the rec
 bump (`patch`, `minor`, `major`, `nobump`), then only what needs attention: blockers, open
 questions, risks. Do **not** list what passed; that belongs in the detailed sections below.
 For a `[MIG]` review with tracked source-version issues (9.7), add one line: `Source-version issues: <n>
-tracked as tracker issues <#a, #b, ...>, not part of this review.` When topics were deferred
+tracked as tracker issues <#a, #b, ...>, not part of this review.` Security issues of the
+source version (9.6) are counted on that line as `<m> security`, without titles. When topics were deferred
 (9.9), add one line: `Deferred until merge: <n> topics under discussion on the PR.`
 
-**Part 2: Suggested review response.** The summary text to post as the review body, three to
-six lines, quoted verbatim so it can be copied: verdict, blockers in one line each, bump size
-for the merger. Everything with a file and line goes into the inline comments, not
-into this summary. Part 1 is internal (plan, log, message to the user) and may name tracker
-issues; part 2 and the inline comments are public and never do (odoo-task-core 6.4, "No
-internal links in public PRs").
+**Part 2: Suggested review response.** The summary text to post as the review body, quoted
+verbatim so it can be copied. Each finding is written once: a finding with an inline comment
+is **not** repeated here, not even as a short line; the body only counts them. It holds, in
+this order, two to six lines:
+
+1. the verdict and the inline comments counted by severity:
+   `Needs changes. Inline comments: 2 blockers, 1 should, 3 nits.` (`No inline comments.` when
+   there are none);
+2. only the findings that have no line in the diff, one line each with their severity prefix:
+   commit messages, PR title or body, a failing or missing CI job, a missing test for a change
+   that has no single line to anchor to (the squash list of `odoo-pr-review` 2c also goes here
+   and is exempt from the line limit);
+3. the bump size for the merger;
+4. the model line (below), always last.
+
+Part 1 is internal (plan, log, message to the user) and may name tracker issues; part 2 and the
+inline comments are public and never do (odoo-task-core 6.4, "No internal links in public PRs").
+
+**Model line.** Every review body ends with the model and thinking level the review ran with:
+`Reviewed with <model> (thinking: <level>).`, for example
+`Reviewed with Claude Opus 5.5 (thinking: high).` Take both from what the session states about
+itself: the model name the runtime gives (with the ID when no name is given), and the thinking
+or effort level the run was started with (the caller's or the agent definition's effort, a
+`/effort` setting). A level the session does not state is written `unknown`, never guessed. The
+same value goes into the task log's `model` row (`log-init --model`). When the skills of a
+combined run (9.5) ran with different models or levels, the posting skill writes one line that
+names each, `Reviewed with Claude Opus 5.5 (thinking: high); tests: Claude Sonnet 5.5 (thinking:
+medium).`, read from the other skills' logs.
 
 Every line must carry information the author needs to act on. The body opens with the verdict,
 not with a greeting or thanks ("Thanks for picking up the 20.0 migration", "Nice work"). It
@@ -82,8 +106,8 @@ in backticks) or simply "merge bump: patch".
 
 In a combined run the final message to the user carries one TL;DR: the code review's part 1
 followed by the PR review's part 1 line(s) that still need attention (and the test review's,
-when it ran), and one merged part 2 (status line, functional blockers, structural blockers,
-test blockers, bump size).
+when it ran), and one merged part 2 (verdict with the inline comments of all skills counted by
+severity, the findings without a diff line of every skill, bump size, model line).
 
 ## 9.4 Deliver per mode
 
@@ -111,8 +135,9 @@ SHA. Rules:
   notes the path under **Outcome**. The code review merges that file into its payload (recipe in
   `github-recipes.md`), writes the merged body, and creates (draft) or submits (full) the review.
 - The verdict of the merged review is "needs changes" when either skill found a blocker.
-- The security review runs once, after the code review. The PR review's **Security review**
-  section names that report; it does not run its own.
+- The security review runs once, in the code review, before it creates or submits the review
+  (9.6); its introduced findings are comments of that one review. The PR review's
+  **Security review** section names that report; it does not run its own.
 - In a `[MIG]` review both skills create their source-version issues (9.7) in the same
   tracker; the issue key keeps a finding both skills noticed from being created twice.
 - If the code review cannot run (blocked, or the caller asked for the PR review alone), the PR review's
@@ -123,9 +148,10 @@ SHA. Rules:
   case applies. Structure ok means
   the verdict `ready`, or `needs changes` with `should` and `nit` findings only: store the
   comments as above, post nothing, skip the security review, and write `code review: continue`
-  under **Outcome**. A `blocker` or the verdict `blocked`: deliver the review yourself per mode
-  (the body says that a functional review follows once the structural blockers are fixed), run
-  the security review, and write `code review: skipped, structural blockers` under
+  under **Outcome**. A `blocker` or the verdict `blocked`: run the security review, then
+  deliver the review yourself per mode with its introduced findings added (9.6; the body says
+  that a functional review follows once the structural blockers are fixed), and write
+  `code review: skipped, structural blockers` under
   **Outcome**. That line is what the caller reads; write exactly one of the two.
 
 **With the test review.** When the caller asks for `odoo-test-review` as well (frame entry in
@@ -134,14 +160,15 @@ described above for the code review:
 
 - The code review does not post either: it merges the stored PR review comments into its own
   and stores the result as `<stamp>_code-review-comments.json` (same bare-array format), and
-  writes its part of the body (status line, functional blockers, structural blockers) into its
-  log's TL;DR part 2 as usual.
+  writes its part of the body (verdict and counts, findings without a diff line of both skills)
+  into its log's TL;DR part 2 as usual.
 - The test review merges `<stamp>_code-review-comments.json` (or, when the code review did not
-  run, `<stamp>_pr-review-comments.json`) into its payload, writes the merged body (the code
-  review's status line, functional blockers, structural blockers, test blockers, bump size)
-  and creates or submits the one review. The verdict is "needs changes" when any skill found a
+  run, `<stamp>_pr-review-comments.json`) into its payload, writes the merged body (verdict with
+  the inline comments of all skills counted by severity, the findings without a diff line of
+  every skill, bump size, model line) and creates or submits the one review. The verdict is "needs changes" when any skill found a
   blocker.
-- The security review runs once, after the test review; the other logs name its report.
+- The security review runs once, in the test review, before it creates or submits the one
+  review (9.6); the other logs name its report.
 - The code review keeps one test finding, "behaviour change without any test"; every other
   finding about tests in the diff is the test review's. The PR review's test-hygiene rows are
   left to the test review as well.
@@ -158,11 +185,37 @@ other skills with the arguments to run them.
 
 ## 9.6 Hand-off to the security review
 
-Pass the PR head path, the diff, and the list of files changed. Findings marked `introduced` at
-or above `block_full_on_severity` must appear in the review as blockers, phrased safely (see the
-security skill's "What to say to the maintainers"). Pre-existing findings are not part of the
-public review unless the PR touches the same lines. In `full` mode such a finding downgrades the
-submission to a pending review, as section 3 of the contract says.
+The security review of a PR review runs **before the review is delivered**: the skill that
+posts (the last skill of the run, 9.5) collects its findings and those stored by the skills
+before it, then runs `odoo-security-review`, adds what it hands back, and only then writes
+the plan (`plan`), creates the pending review (`draft`) or submits it (`full`). Pass the PR
+head path, the diff, the list of files changed and, for a `[MIG]` PR, the source version and
+`<SOURCE>` remote from 9.7 step 1.
+
+- **Introduced by the PR: a review comment, never an issue.** Every confirmed security
+  finding the PR introduces (in a `[MIG]` PR: every migration finding, 9.7 step 2) becomes a
+  comment of this review, with the prefix and wording the security review hands back
+  (`blocker:` at or above `block_full_on_severity`, `should:` below; phrased per the security
+  skill's "What to say to the maintainers"). It counts in the verdict and in the comment
+  counts of TL;DR part 2 like any other finding. No tracker issue is created for it: the
+  author fixes it in this PR.
+- **Pre-existing, `[MIG]` PR: an issue, never a comment.** A security finding the module
+  already has on the source version is not mentioned in the review, the summary or TL;DR
+  part 2. The security review files it as a `security` issue for the source version (its
+  step 7; only in a private or internal tracker). TL;DR part 1 counts it on the source-version
+  line of 9.3, as `<m> security`, without details.
+- **Pre-existing, any other PR (`[IMP]`, `[FIX]`, `[ADD]`, ...): an issue, unless one
+  exists.** A security finding the PR did not cause is not the author's to fix there. The
+  security review files it as a `security` issue for the PR's target version (its step 7;
+  only in a private or internal tracker), unless an open issue for the same defect exists
+  already; then it only links the PR to that issue. It is not mentioned in the review,
+  except when the PR changes the same lines: then it is also a `should:` comment, since the
+  author is editing them anyway. TL;DR part 1 adds one line,
+  `Pre-existing security issues: <n> tracked (<m> new)`, without details.
+
+In `full` mode an introduced finding at or above `block_full_on_severity` downgrades the
+submission to a pending review, as section 3 of the contract says; in `draft` and `plan` it
+is a blocker like any other.
 
 ## 9.7 Migration reviews: findings that also affect the source version
 
@@ -229,8 +282,12 @@ So in a `[MIG]` review every finding is sorted before it is written down.
    port it with oca-port and the duplicate drops out. Only bug fixes get this treatment: a
    behaviour change or new feature (`[IMP]`) in a `[MIG]` PR stays a review finding.
 
-   Findings of the security review keep their own track (`security/`, odoo-task-core section
-   7); they are not duplicated as tracker issues.
+   Findings of the security review are sorted the same way, by the security review itself
+   (9.6): a migration finding becomes a comment of this review, a source finding a `security`
+   tracker issue for the source version. They are not duplicated as ordinary tracker issues
+   here. A security fix the migrator included is a source finding as well: the review that
+   notices it hands it to the security review (with the PR commit that fixes it), which files
+   it as a `security` issue, never as an ordinary one with the details in plain view.
 
 3. **Review.** Only migration findings become inline comments, summary lines and TL;DR
    "Needs attention" items. Source findings are not mentioned in the review body, the inline
@@ -292,7 +349,8 @@ differences from a normal review:
 3. **No second security review.** The implementation task ended with a security review of
    the same head (odoo-task-core section 7). Each review log names that report under
    **Security review**. Only when the PR head is no longer the one the task pushed (someone
-   pushed in between) does the security review run once, after the test review.
+   pushed in between) does the security review run once, in the test review before it writes
+   its plan; its introduced findings are then fix-list lines (item 5) like any other finding.
 4. **CI may still be running.** Pending checks are not a finding; write their state in
    **Context**. A job that already failed because of the PR is a finding as usual.
 5. **TL;DR part 2 becomes a fix list.** Instead of a suggested review response, part 2 is
@@ -351,4 +409,5 @@ own. Whether that happens now or after the merge depends on whether the PR alrea
    if not solved". Without a tracker in the configuration, all findings go under
    **Follow-ups** anyway.
 
-Security findings keep their own track (odoo-task-core section 7) and are never deferred.
+Security findings follow 9.6 (introduced: a review comment; pre-existing in a `[MIG]`: a
+`security` issue) and are never deferred.
